@@ -40,6 +40,7 @@ import type {
   CcaAction,
   CcaSettings,
   OrbSkinId,
+  PhoneOrderPlatform,
   ThemeMode,
 } from '../types/cca';
 import { describeCcaAction, executeCcaAction } from '../services/actions';
@@ -210,6 +211,261 @@ interface AssistantMessageBubbleProps {
   onAction: (msgId: string, idx: number, action: CcaAction, openUi?: boolean) => void;
 }
 
+const PHONE_ORDER_PLATFORM_STORAGE_KEY = 'cca_phone_order_platform_v1';
+const RIDE_HAIL_PLATFORM_STORAGE_KEY = 'cca_ride_hail_platform_v1';
+
+const RIDE_HAIL_PLATFORMS: Array<{ id: PhoneOrderPlatform; label: string }> = [
+  { id: 'didi', label: '滴滴出行' },
+  { id: 'amap_taxi', label: '高德打车' },
+  { id: 'meituan_taxi', label: '美团打车' },
+  { id: 't3', label: 'T3出行' },
+  { id: 'caocao', label: '曹操出行' },
+  { id: 'wechat_didi', label: '微信滴滴' },
+];
+
+const VALID_RIDE_PLATFORM_IDS = new Set<PhoneOrderPlatform>(RIDE_HAIL_PLATFORMS.map((p) => p.id));
+
+const PHONE_TASK_PLATFORMS: Array<{ id: PhoneOrderPlatform; label: string }> = [
+  { id: 'meituan', label: '美团' },
+  { id: 'taobao', label: '淘宝' },
+  { id: 'jd', label: '京东' },
+  { id: 'ctrip', label: '携程' },
+  { id: '12306', label: '12306' },
+  { id: 'dianping', label: '大众点评' },
+  { id: 'amap', label: '高德地图' },
+  { id: 'wechat_miniprogram', label: '微信小程序' },
+];
+
+const VALID_TASK_PLATFORM_IDS = new Set<PhoneOrderPlatform>(PHONE_TASK_PLATFORMS.map((p) => p.id));
+
+const RideHailActionCard: React.FC<{
+  action: Extract<CcaAction, { type: 'ride_hail' }>;
+  meta: { title: string; detail: string; buttonLabel: string };
+  done: boolean;
+  disabled: boolean;
+  onLaunch: (chosen: PhoneOrderPlatform, mode: 'agent' | 'deeplink') => void;
+}> = ({ action, meta, done, disabled, onLaunch }) => {
+  const [chosen, setChosen] = useState<PhoneOrderPlatform>(() => {
+    if (action.platform && VALID_RIDE_PLATFORM_IDS.has(action.platform)) {
+      return action.platform;
+    }
+    if (action.provider === 'amap') return 'amap_taxi';
+    try {
+      const saved = window.localStorage.getItem(RIDE_HAIL_PLATFORM_STORAGE_KEY) as PhoneOrderPlatform | null;
+      if (saved && VALID_RIDE_PLATFORM_IDS.has(saved)) return saved;
+    } catch {
+      // ignore storage failure
+    }
+    return 'didi';
+  });
+
+  const handleSelect = (id: PhoneOrderPlatform) => {
+    setChosen(id);
+    try {
+      window.localStorage.setItem(RIDE_HAIL_PLATFORM_STORAGE_KEY, id);
+    } catch {
+      // ignore storage failure
+    }
+  };
+
+  return (
+    <div className="cca-card px-4 py-3 flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+            <Car size={15} className="text-[var(--accent)] shrink-0" />
+            <span className="truncate">{meta.title}</span>
+          </div>
+          <div className="t-meta truncate mt-0.5">{meta.detail}</div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={disabled}
+            className="cca-btn-ghost text-[12px]"
+            onClick={() => onLaunch(chosen, 'deeplink')}
+          >
+            直接打开
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            className={done ? 'cca-btn-ghost text-[var(--ok)]' : 'cca-btn-primary'}
+            onClick={() => onLaunch(chosen, 'agent')}
+          >
+            {done ? <Check size={14} /> : null}
+            {done ? '再次叫车' : 'AI 代叫车'}
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {RIDE_HAIL_PLATFORMS.map((p) => {
+          const active = chosen === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-medium border transition-colors"
+              style={{
+                background: active ? 'var(--ink-primary)' : 'var(--surface-elevated)',
+                color: active ? '#fff' : 'var(--text-muted)',
+                borderColor: active ? 'var(--ink-primary)' : 'var(--border)',
+              }}
+              onClick={() => handleSelect(p.id)}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const PhoneTaskActionCard: React.FC<{
+  action: Extract<CcaAction, { type: 'phone_task' }>;
+  meta: { title: string; detail: string; buttonLabel: string };
+  done: boolean;
+  disabled: boolean;
+  onStart: (chosen: PhoneOrderPlatform) => void;
+}> = ({ action, meta, done, disabled, onStart }) => {
+  const [chosen, setChosen] = useState<PhoneOrderPlatform>(() => {
+    if (action.platform && VALID_TASK_PLATFORM_IDS.has(action.platform)) {
+      return action.platform;
+    }
+    return 'meituan';
+  });
+
+  return (
+    <div className="cca-card px-4 py-3 flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+            <Zap size={15} className="text-[var(--accent)] shrink-0" />
+            <span className="truncate">{meta.title}</span>
+          </div>
+          <div className="t-meta truncate mt-0.5">{meta.detail}</div>
+        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          className={done ? 'cca-btn-ghost text-[var(--ok)] shrink-0' : 'cca-btn-primary shrink-0'}
+          onClick={() => onStart(chosen)}
+        >
+          {done ? <Check size={14} /> : null}
+          {done ? '再次执行' : meta.buttonLabel}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {PHONE_TASK_PLATFORMS.map((p) => {
+          const active = chosen === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-medium border transition-colors"
+              style={{
+                background: active ? 'var(--ink-primary)' : 'var(--surface-elevated)',
+                color: active ? '#fff' : 'var(--text-muted)',
+                borderColor: active ? 'var(--ink-primary)' : 'var(--border)',
+              }}
+              onClick={() => setChosen(p.id)}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const PHONE_ORDER_PLATFORMS: Array<{ id: PhoneOrderPlatform; label: string }> = [
+  { id: 'taobao_flash', label: '淘宝闪购' },
+  { id: 'meituan', label: '美团' },
+  { id: 'meituan_waimai', label: '美团外卖' },
+  { id: 'eleme', label: '饿了么' },
+  { id: 'brand_app', label: '品牌App' },
+  { id: 'wechat_miniprogram', label: '微信小程序' },
+];
+
+const VALID_PLATFORM_IDS = new Set<PhoneOrderPlatform>(PHONE_ORDER_PLATFORMS.map((p) => p.id));
+
+const PhoneOrderActionCard: React.FC<{
+  action: Extract<CcaAction, { type: 'phone_order' }>;
+  meta: { title: string; detail: string; buttonLabel: string };
+  done: boolean;
+  disabled: boolean;
+  onStart: (chosen: PhoneOrderPlatform) => void;
+}> = ({ action, meta, done, disabled, onStart }) => {
+  const [chosen, setChosen] = useState<PhoneOrderPlatform>(() => {
+    if (action.platform && VALID_PLATFORM_IDS.has(action.platform)) {
+      return action.platform;
+    }
+    if (action.channel === 'wechat_miniprogram') return 'wechat_miniprogram';
+    if (action.channel === 'taobao_flash') return 'taobao_flash';
+    try {
+      const saved = window.localStorage.getItem(PHONE_ORDER_PLATFORM_STORAGE_KEY) as PhoneOrderPlatform | null;
+      if (saved && VALID_PLATFORM_IDS.has(saved)) return saved;
+    } catch {
+      // ignore storage failure
+    }
+    return 'meituan';
+  });
+
+  const handleSelect = (id: PhoneOrderPlatform) => {
+    setChosen(id);
+    try {
+      window.localStorage.setItem(PHONE_ORDER_PLATFORM_STORAGE_KEY, id);
+    } catch {
+      // ignore storage failure
+    }
+  };
+
+  return (
+    <div className="cca-card px-4 py-3 flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+            <ShoppingBag size={15} className="text-[var(--accent)] shrink-0" />
+            <span className="truncate">{meta.title}</span>
+          </div>
+          <div className="t-meta truncate mt-0.5">{meta.detail}</div>
+        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          className={done ? 'cca-btn-ghost text-[var(--ok)] shrink-0' : 'cca-btn-primary shrink-0'}
+          onClick={() => onStart(chosen)}
+        >
+          {done ? <Check size={14} /> : null}
+          {done ? '再次代点' : meta.buttonLabel}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {PHONE_ORDER_PLATFORMS.map((p) => {
+          const active = chosen === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-medium border transition-colors"
+              style={{
+                background: active ? 'var(--ink-primary)' : 'var(--surface-elevated)',
+                color: active ? '#fff' : 'var(--text-muted)',
+                borderColor: active ? 'var(--ink-primary)' : 'var(--border)',
+              }}
+              onClick={() => handleSelect(p.id)}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
   msg,
   isLatestAssistant,
@@ -352,6 +608,89 @@ const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
                   </div>
                 );
               }
+              if (action.type === 'plan_add') {
+                return (
+                  <div
+                    key={execKey}
+                    className="px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)] flex items-center gap-2.5 text-[var(--text-meta)]"
+                  >
+                    <Check size={14} className="text-[var(--accent)] shrink-0" />
+                    <span className="text-[var(--text)] truncate">
+                      已加入近期计划 · <strong>{meta.title}</strong>
+                      {meta.detail ? ` · ${meta.detail}` : ''}
+                    </span>
+                  </div>
+                );
+              }
+              if (action.type === 'plan_complete') {
+                return (
+                  <div
+                    key={execKey}
+                    className="px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)] flex items-center gap-2.5 text-[var(--text-meta)]"
+                  >
+                    <Check size={14} className="text-[var(--accent)] shrink-0" />
+                    <span className="text-[var(--text)] truncate">
+                      已完成近期计划 · <strong>{meta.title}</strong>
+                    </span>
+                  </div>
+                );
+              }
+              if (action.type === 'pickup_add') {
+                return (
+                  <div
+                    key={execKey}
+                    className="px-3.5 py-2.5 rounded-2xl bg-[var(--accent-soft)] flex items-center gap-2.5 text-[var(--text-meta)]"
+                  >
+                    <Check size={14} className="text-[var(--accent)] shrink-0" />
+                    <span className="text-[var(--text)] truncate">
+                      已加入取件 / 快递 · <strong>{meta.title}</strong>
+                      {meta.detail ? ` · ${meta.detail}` : ''}
+                    </span>
+                  </div>
+                );
+              }
+              if (action.type === 'phone_order') {
+                return (
+                  <PhoneOrderActionCard
+                    key={execKey}
+                    action={action}
+                    meta={meta}
+                    done={Boolean(done)}
+                    disabled={executingKey === execKey}
+                    onStart={(chosenPlatform) => {
+                      onAction(msg.id, idx, { ...action, platform: chosenPlatform }, false);
+                    }}
+                  />
+                );
+              }
+              if (action.type === 'ride_hail') {
+                return (
+                  <RideHailActionCard
+                    key={execKey}
+                    action={action}
+                    meta={meta}
+                    done={Boolean(done)}
+                    disabled={executingKey === execKey}
+                    onLaunch={(chosenPlatform, mode) => {
+                      onAction(msg.id, idx, { ...action, platform: chosenPlatform, mode }, false);
+                    }}
+                  />
+                );
+              }
+              if (action.type === 'phone_task') {
+                return (
+                  <PhoneTaskActionCard
+                    key={execKey}
+                    action={action}
+                    meta={meta}
+                    done={Boolean(done)}
+                    disabled={executingKey === execKey}
+                    onStart={(chosenPlatform) => {
+                      onAction(msg.id, idx, { ...action, platform: chosenPlatform }, false);
+                    }}
+                  />
+                );
+              }
               return (
                 <div key={execKey} className="cca-card px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -366,12 +705,8 @@ const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
                         <Monitor size={15} className="text-[var(--accent)] shrink-0" />
                       ) : action.type === 'amap_route' ? (
                         <Navigation size={15} className="text-[var(--accent)] shrink-0" />
-                      ) : action.type === 'ride_hail' ? (
-                        <Car size={15} className="text-[var(--accent)] shrink-0" />
                       ) : action.type === 'media_control' ? (
                         <Music size={15} className="text-[var(--accent)] shrink-0" />
-                      ) : action.type === 'phone_order' ? (
-                        <ShoppingBag size={15} className="text-[var(--accent)] shrink-0" />
                       ) : (
                         <Zap size={15} className="text-[var(--accent)] shrink-0" />
                       )}
@@ -398,13 +733,11 @@ const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
                         ? '已创建 · 调整'
                         : action.type === 'open_vm'
                           ? '再次前往'
-                          : action.type === 'amap_route' || action.type === 'deeplink' || action.type === 'ride_hail'
+                          : action.type === 'amap_route' || action.type === 'deeplink'
                             ? '再次打开'
                             : action.type === 'media_control'
                               ? '再次执行'
-                              : action.type === 'phone_order'
-                                ? '再次代点'
-                                : '已执行'
+                              : '已执行'
                       : meta.buttonLabel}
                   </button>
                 </div>

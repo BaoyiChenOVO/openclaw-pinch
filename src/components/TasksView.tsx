@@ -672,7 +672,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 }
               >
                 <CheckCircle2 size={15} />
-                我已登录，交回 CCA 继续
+                我已登录，交回小钳子继续
               </button>
             </>
           )}

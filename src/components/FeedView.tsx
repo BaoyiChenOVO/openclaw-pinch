@@ -1,11 +1,12 @@
-import React from 'react';
-import { Bell, Check, Monitor, RefreshCw, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Bell, Check, ListChecks, Monitor, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import type {
   BriefingItem,
   BuiltinPluginMeta,
   CalendarEventItem,
   CapturedEvent,
   CcaTask,
+  PlanItem,
   ProactiveReminder,
   ShipmentItem,
   TabId,
@@ -22,11 +23,15 @@ interface FeedViewProps {
   reminders: ProactiveReminder[];
   onCompleteReminder: (id: string, isRecurring?: boolean) => void;
   onDeleteReminder: (id: string) => void;
+  plans: PlanItem[];
+  onAddPlan: (payload: { title: string; timeframe?: string; note?: string }) => void;
+  onTogglePlan: (id: string, nextStatus: 'active' | 'done') => void;
+  onDeletePlan: (id: string) => void;
   builtinPlugins: BuiltinPluginMeta[];
   collectedPickups: string[];
   shipments?: ShipmentItem[];
   onRefreshShipments?: () => void;
-  onAddShipment?: (trackingNo: string, label?: string) => void;
+  onAddShipment?: (payload: { trackingNo?: string; pickupCode?: string; label?: string }) => void;
   onMarkPickupCollected: (eventId: string, code?: string) => void;
   tasks: CcaTask[];
   onSendPrompt: (text: string) => void;
@@ -91,6 +96,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
   reminders,
   onCompleteReminder,
   onDeleteReminder,
+  plans,
+  onAddPlan,
+  onTogglePlan,
+  onDeletePlan,
   builtinPlugins,
   collectedPickups,
   shipments,
@@ -103,8 +112,17 @@ export const FeedView: React.FC<FeedViewProps> = ({
   onRefreshInbox,
   onToast,
 }) => {
+  const [addingPlan, setAddingPlan] = useState(false);
+  const [planTitle, setPlanTitle] = useState('');
+  const [planTimeframe, setPlanTimeframe] = useState('');
+  const [showAllPlans, setShowAllPlans] = useState(false);
+  const [showDonePlans, setShowDonePlans] = useState(false);
+
   const nowMs = Date.now();
   const activeTasks = tasks.filter((t) => t.status === 'running' || t.status === 'waiting_approval');
+  const activePlans = plans.filter((p) => p.status === 'active');
+  const donePlans = plans.filter((p) => p.status === 'done');
+  const visibleActivePlans = showAllPlans ? activePlans : activePlans.slice(0, 5);
 
   const upcomingItems = [
     ...reminders
@@ -266,6 +284,171 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       )}
                     </div>
                   )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Recent Plans (近期计划) */}
+        <div className="cca-card px-4 py-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+            <span className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+              <ListChecks size={14} className="text-[var(--accent)]" />
+              近期计划{activePlans.length > 0 ? `（${activePlans.length}）` : ''}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {donePlans.length > 0 && (
+                <button
+                  type="button"
+                  className="text-[var(--text-meta)] text-[var(--text-muted)] bg-transparent border-0 p-0 font-medium"
+                  onClick={() => setShowDonePlans((v) => !v)}
+                >
+                  {showDonePlans ? '隐藏已完成' : `已完成（${donePlans.length}）`}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="添加近期计划"
+                className="cca-icon-btn w-7 h-7"
+                onClick={() => setAddingPlan((v) => !v)}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+
+          {addingPlan && (
+            <form
+              className="flex items-center gap-2 py-2.5 border-b border-[var(--border)]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const t = planTitle.trim();
+                if (!t) return;
+                onAddPlan({ title: t, timeframe: planTimeframe.trim() || undefined });
+                setPlanTitle('');
+                setPlanTimeframe('');
+                setAddingPlan(false);
+              }}
+            >
+              <input
+                className="cca-field py-1.5 px-2.5 text-[12.5px] min-w-0 flex-1"
+                value={planTitle}
+                onChange={(e) => setPlanTitle(e.target.value)}
+                placeholder="想做什么计划？"
+              />
+              <input
+                className="cca-field py-1.5 px-2.5 text-[12.5px] w-[96px] shrink-0"
+                value={planTimeframe}
+                onChange={(e) => setPlanTimeframe(e.target.value)}
+                placeholder="时间（如本周）"
+              />
+              <button type="submit" className="cca-btn-primary py-1.5 px-2.5 text-[12px] shrink-0">
+                添加
+              </button>
+            </form>
+          )}
+
+          {activePlans.length === 0 ? (
+            <div className="t-meta py-3 text-center">暂时没有计划，直接和小钳子说或点 + 记下来</div>
+          ) : (
+            <div className="flex flex-col divide-y divide-[var(--border)]">
+              {visibleActivePlans.map((plan) => (
+                <div key={plan.id} className="py-2.5 last:pb-0.5 flex items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left bg-transparent border-0 p-0 cca-card-press"
+                    onClick={() =>
+                      onSendPrompt(
+                        `关于我的近期计划「${plan.title}」${plan.timeframe ? `（${plan.timeframe}）` : ''}${plan.note ? `，备注：${plan.note}` : ''}，帮我拆解一下接下来怎么推进比较顺？`
+                      )
+                    }
+                  >
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-medium text-[var(--text)] truncate">{plan.title}</span>
+                      {plan.timeframe && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-medium shrink-0">
+                          {plan.timeframe}
+                        </span>
+                      )}
+                      {plan.priority === 'high' && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--amber-soft)] text-[var(--amber)] text-[10.5px] font-medium shrink-0">
+                          重要
+                        </span>
+                      )}
+                      {plan.source === 'chat' && !plan.timeframe && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--surface-elevated)] text-[var(--text-muted)] text-[10.5px] font-medium shrink-0">
+                          聊过
+                        </span>
+                      )}
+                    </div>
+                    {plan.note && (
+                      <div className="t-meta truncate mt-0.5">{plan.note}</div>
+                    )}
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="完成计划"
+                      className="cca-btn-ghost py-1 px-2 text-[12px]"
+                      onClick={() => onTogglePlan(plan.id, 'done')}
+                    >
+                      <Check size={13} />
+                      完成
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="删除计划"
+                      className="cca-icon-btn w-7 h-7"
+                      onClick={() => onDeletePlan(plan.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {activePlans.length > 5 && (
+            <div className="pt-2 mt-1 border-t border-[var(--border)] flex justify-center">
+              <button
+                type="button"
+                className="text-[var(--text-meta)] text-[var(--accent)] bg-transparent border-0 p-0 font-medium"
+                onClick={() => setShowAllPlans((v) => !v)}
+              >
+                {showAllPlans ? '收起' : `展开全部（${activePlans.length}）`}
+              </button>
+            </div>
+          )}
+
+          {showDonePlans && donePlans.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-[var(--border)] flex flex-col divide-y divide-[var(--border)]">
+              {donePlans.slice(0, 8).map((plan) => (
+                <div key={plan.id} className="py-2 last:pb-0.5 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13.5px] line-through text-[var(--text-muted)] truncate">
+                      {plan.title}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="恢复计划"
+                      className="cca-icon-btn w-7 h-7"
+                      onClick={() => onTogglePlan(plan.id, 'active')}
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="删除已完成计划"
+                      className="cca-icon-btn w-7 h-7"
+                      onClick={() => onDeletePlan(plan.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

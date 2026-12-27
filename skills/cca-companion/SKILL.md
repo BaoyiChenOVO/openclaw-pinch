@@ -114,12 +114,16 @@ CCA Hub 会自动将手机同步过来的短信/通知、未来 7 天日历和�
   - 未来 7 天日历：`~/.openclaw/workspace/cca/context/calendar.json`（`{ "events": [...] }`）
   - 最近手机定位（GCJ-02 坐标与逆地理城市/地址，授权后自动同步）：`~/.openclaw/workspace/cca/context/location.json`
   - 快递全链路追踪与待取件：`~/.openclaw/workspace/cca/context/shipments.json`（`{ "items": [...] }`）
+  - 近期计划：`~/.openclaw/workspace/cca/plans.json`（`{ "items": [{ "id", "title", "timeframe?", "note?", "priority", "status": "active"|"done", "source": "chat"|"manual", "createdAt", "updatedAt" }] }`）
+  - 添加/完成近期计划动作卡片（`cca-action`）：`{"type":"plan_add","title":"整理报销发票","timeframe":"本周","note":"先汇总电子发票","priority":"normal"}` / `{"type":"plan_complete","title":"整理报销发票"}`
+  - 添加取件/取餐/快递动作卡片（`cca-action`）：`{"type":"pickup_add","kind":"parcel","pickupCode":"6759","carrierName":"驿小哥","station":"东二门驿站","deadline":"20:30前","label":"耳机"}` 或 `{"type":"pickup_add","kind":"shipment","trackingNo":"SF1234567890","carrierName":"顺丰","label":"新键盘"}`
   - 连接器简报快照（和风天气 / 飞书 / GitHub / RSS / Steam）：`~/.openclaw/workspace/cca/context/feeds-digest.json`
   - 跟踪中的日程/截止提醒：`~/.openclaw/workspace/cca/reminders.json`（`{ "items": [...] }`）
   - 高德地图导航动作卡片（`cca-action`）：`{"type":"amap_route","destination":"虹桥火车站","origin":"静安寺","mode":"transit","dlat":31.1941,"dlon":121.3189,"slat":31.2235,"slon":121.4461,"label":"高德地铁 · 虹桥火车站","detail":"约 42 分钟 · 票价 5 元"}`（`mode` 支持 `driving`/`transit`/`walking`/`bicycling`）
   - 打车直达动作卡片：`{"type":"ride_hail","provider":"didi","destination":"虹桥火车站","dlat":31.1941,"dlon":121.3189,"label":"滴滴打车 · 虹桥火车站","detail":"预估约 68 元"}`（`provider` 支持 `didi` / `amap`）
   - 网易云音乐控制卡片：`{"type":"media_control","action":"open_netease","query":"晴天","label":"打开网易云搜索"}`（`action` 支持 `play`/`pause`/`toggle`/`next`/`previous`/`open_netease`）
-  - 真机代点单动作卡片（Android 无障碍服务 + 视觉决策，支持品牌 App 与微信小程序，到达结算/付款页原生硬熔断交由用户亲自付款）：`{"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}`（`channel` 支持 `auto` / `app` / `delivery` / `wechat_miniprogram`）
+  - 真机代点单动作卡片（Android 无障碍服务 + 视觉决策，支持品牌 App/外卖直达/微信小程序，结算页原生硬熔断）：`{"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}`（`channel` 支持 `auto` / `app` / `delivery` / `taobao_flash` / `wechat_miniprogram`）
+  - 通用真机代操作卡片（购票/订酒店/网购/买药等，关键确认/付款前原生硬熔断）：`{"type":"phone_task","goal":"搜索布洛芬加入购物车","appName":"美团","platform":"meituan","label":"AI 代操作 · 买布洛芬","detail":"付款前停下交由你核对"}`
   直接基于这些文件自然回复，**不要向用户播报文件名或排查过程**。
 
 - **登记或更新提醒**：用 `read` 读取 `~/.openclaw/workspace/cca/reminders.json`（若不存在则按 `{"items":[]}` 创建），向 `items` 数组追加或修改条目后写回：

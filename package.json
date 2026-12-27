@@ -1,12 +1,17 @@
 {
-  "name": "cca",
+  "name": "openclaw-pinch",
   "private": false,
   "version": "1.0.0",
-  "description": "Personal AI companion for OpenClaw (Android + Web + Local Hub) tailored for Chinese daily life workflows",
+  "description": "OpenClaw Pinch (小钳子) — Full-stack personal AI companion for OpenClaw (Android + Web + Local Hub) tailored for Chinese daily-life workflows",
   "type": "module",
   "license": "MIT",
   "keywords": [
     "openclaw",
+    "openclaw-pinch",
+    "android-agent",
+    "gui-agent",
+    "phone-use",
+    "mcp",
     "ai-assistant",
     "android",
     "capacitor",
@@ -17,7 +22,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/BaoyiChenOVO/cca.git"
+    "url": "https://github.com/BaoyiChenOVO/openclaw-pinch.git"
   },
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",

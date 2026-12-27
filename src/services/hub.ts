@@ -11,11 +11,13 @@ import type {
   EcosystemSnapshot,
   HubFeedItem,
   HubStreamEvent,
+  McpTestResult,
   MemoryFiles,
   CCAModelOption,
   CcaSettings,
   CcaTask,
   PhoneLocation,
+  PlanItem,
   ProactiveCategory,
   ProactiveConfig,
   ProactiveReminder,
@@ -406,17 +408,76 @@ export async function deleteReminder(settings: HubConn, id: string): Promise<voi
   });
 }
 
+// Plans (近期计划)
+export async function fetchPlans(
+  settings: HubConn
+): Promise<{ ok: boolean; plans: PlanItem[] }> {
+  return hubFetch(settings, '/api/plans');
+}
+
+export async function createPlan(
+  settings: HubConn,
+  payload: {
+    title: string;
+    timeframe?: string;
+    note?: string;
+    priority?: 'normal' | 'high';
+    source?: 'chat' | 'manual';
+  }
+): Promise<{ ok: boolean; item: PlanItem; created: boolean }> {
+  return hubFetch(settings, '/api/plans', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function togglePlan(
+  settings: HubConn,
+  id: string,
+  status?: 'active' | 'done'
+): Promise<{ ok: boolean; item: PlanItem }> {
+  return hubFetch(settings, `/api/plans/${encodeURIComponent(id)}/toggle`, {
+    method: 'POST',
+    body: JSON.stringify(status ? { status } : {}),
+  });
+}
+
+export async function completePlanByTitle(
+  settings: HubConn,
+  payload: { id?: string; title?: string }
+): Promise<{ ok: boolean; item: PlanItem | null; matched: boolean }> {
+  return hubFetch(settings, '/api/plans/complete', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deletePlan(settings: HubConn, id: string): Promise<void> {
+  await hubFetch(settings, `/api/plans/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function extractChatReminders(
   settings: HubConn,
   userText: string,
-  assistantText: string
-): Promise<{ ok: boolean; added: ProactiveReminder[] }> {
+  assistantText: string,
+  opts?: { skipReminders?: boolean; skipPlans?: boolean; skipPickups?: boolean }
+): Promise<{
+  ok: boolean;
+  added: ProactiveReminder[];
+  addedPlans?: PlanItem[];
+  addedShipments?: ShipmentItem[];
+}> {
   return hubFetch(settings, '/api/proactive/extract', {
     method: 'POST',
     body: JSON.stringify({
       userText,
       assistantText,
       nowIso: new Date().toISOString(),
+      ...(opts?.skipReminders ? { skipReminders: true } : {}),
+      ...(opts?.skipPlans ? { skipPlans: true } : {}),
+      ...(opts?.skipPickups ? { skipPickups: true } : {}),
     }),
   });
 }
@@ -785,7 +846,19 @@ export async function fetchShipments(
 
 export async function addShipment(
   settings: HubConn,
-  payload: { trackingNo: string; label?: string; carrierCode?: string; phone?: string }
+  payload: {
+    trackingNo?: string;
+    pickupCode?: string;
+    label?: string;
+    carrierCode?: string;
+    carrierName?: string;
+    station?: string;
+    deadline?: string;
+    kind?: 'parcel' | 'locker' | 'food' | 'shipment';
+    note?: string;
+    source?: 'chat' | 'manual';
+    phone?: string;
+  }
 ): Promise<{ ok: boolean; created?: boolean; item: ShipmentItem }> {
   return hubFetch(settings, '/api/express/add', {
     method: 'POST',
@@ -865,6 +938,25 @@ export async function fetchConnectorContext(
   return hubFetch(settings, '/api/connectors/context', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+// Personal BYOK MCP Connectors
+export async function testMcpConnector(
+  settings: HubConn,
+  payload: { connectorId: string; config?: Record<string, string> }
+): Promise<McpTestResult> {
+  return hubFetch(settings, '/api/mcp/test', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function syncMcpConnectors(
+  settings: HubConn
+): Promise<{ ok: boolean; changed?: boolean; skipped?: boolean; reason?: string; active?: Array<{ connectorId: string; serverName: string; label: string; transport: string }> }> {
+  return hubFetch(settings, '/api/mcp/sync', {
+    method: 'POST',
   });
 }
 

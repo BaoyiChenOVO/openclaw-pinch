@@ -53,6 +53,12 @@ export const PAYMENT_ACTION_RE =
 export const CHECKOUT_CONTEXT_RE =
   /请输入支付密码|验证指纹支付|面容支付|确认付款金额|支付密码/i;
 
+export const RIDE_CONFIRM_RE =
+  /立即呼叫|确认呼叫|呼叫快车|呼叫特惠|呼叫专车|呼叫出租车|立即打车|确认打车|一键叫车|马上用车|确认叫车|呼叫网约车/i;
+
+export const GENERAL_SENSITIVE_RE =
+  /立即购买|确认预订|立即预订|确认下单|确认发送|确认删除|注销账号/i;
+
 const ALLOWED_ACTIONS = new Set([
   'tap',
   'swipe',
@@ -60,8 +66,10 @@ const ALLOWED_ACTIONS = new Set([
   'back',
   'wait',
   'handoff_payment',
+  'handoff_confirm',
   'done',
   'need_user',
+  'batch',
 ]);
 
 const MAX_SESSIONS = 20;
@@ -138,34 +146,56 @@ export function findUiNodesAtPoint(uiNodes, nx, ny, tolerance = 18) {
   return matched;
 }
 
-export function isPaymentActionBlocked({ packageName, activityName, uiNodes, brand, decision } = {}) {
-  const screenCheck = isPaymentScreen({ packageName, activityName, uiNodes, brand });
-  if (screenCheck.blocked) return screenCheck;
+function checkSingleTapConflict(decision, uiNodes, taskType) {
+  const targetHint = `${decision.targetText || ''} ${decision.reason || ''}`.trim();
+  const nodesAtPoint = findUiNodesAtPoint(uiNodes, decision.x, decision.y, 18);
+  const checkPattern = (re, kind) => {
+    if (targetHint && re.test(targetHint)) {
+      return { blocked: true, handoffAction: kind, reason: `拦截敏感动作：${targetHint.slice(0, 32)}` };
+    }
+    for (const node of nodesAtPoint) {
+      const label = `${node?.text || ''} ${node?.desc || ''}`.trim();
+      if (label && re.test(label)) {
+        return { blocked: true, handoffAction: kind, reason: `拦截敏感按钮：${label.slice(0, 32)}` };
+      }
+    }
+    return null;
+  };
 
-  if (!decision || decision.action !== 'tap') {
+  const payHit = checkPattern(PAYMENT_ACTION_RE, 'handoff_payment');
+  if (payHit) return payHit;
+
+  if (taskType === 'ride_hail') {
+    const rideHit = checkPattern(RIDE_CONFIRM_RE, 'handoff_confirm');
+    if (rideHit) return { ...rideHit, reason: rideHit.reason.replace('敏感', '叫车确认') };
+  } else if (taskType === 'general') {
+    const genHit = checkPattern(GENERAL_SENSITIVE_RE, 'handoff_confirm');
+    if (genHit) return genHit;
+  }
+  return null;
+}
+
+export function isPaymentActionBlocked({ packageName, activityName, uiNodes, brand, taskType = 'food_order', decision } = {}) {
+  const screenCheck = isPaymentScreen({ packageName, activityName, uiNodes, brand });
+  if (screenCheck.blocked) return { ...screenCheck, handoffAction: 'handoff_payment' };
+
+  if (!decision) return { blocked: false };
+
+  if (decision.action === 'batch' && Array.isArray(decision.actions)) {
+    for (const sub of decision.actions) {
+      if (sub && sub.action === 'tap') {
+        const hit = checkSingleTapConflict(sub, uiNodes, taskType);
+        if (hit) return hit;
+      }
+    }
     return { blocked: false };
   }
 
-  const targetHint = `${decision.targetText || ''} ${decision.reason || ''}`.trim();
-  if (targetHint && PAYMENT_ACTION_RE.test(targetHint)) {
-    return {
-      blocked: true,
-      reason: `拦截潜在支付动作：${targetHint.slice(0, 32)}`,
-    };
+  if (decision.action !== 'tap') {
+    return { blocked: false };
   }
 
-  const nodesAtPoint = findUiNodesAtPoint(uiNodes, decision.x, decision.y, 18);
-  for (const node of nodesAtPoint) {
-    const label = `${node?.text || ''} ${node?.desc || ''}`.trim();
-    if (label && PAYMENT_ACTION_RE.test(label)) {
-      return {
-        blocked: true,
-        reason: `拦截支付按钮点击：${label.slice(0, 32)}`,
-      };
-    }
-  }
-
-  return { blocked: false };
+  return checkSingleTapConflict(decision, uiNodes, taskType) || { blocked: false };
 }
 
 function extractFirstJsonObject(rawText) {
@@ -220,31 +250,22 @@ function extractFirstJsonObject(rawText) {
   return null;
 }
 
-export function parseAgentDecisionJson(rawText) {
-  const fallback = {
-    action: 'wait',
-    waitMs: 1200,
-    statusText: '等待页面加载…',
-    reason: 'parse fallback',
-  };
+const BATCHABLE_ACTIONS = new Set(['tap', 'input', 'swipe', 'back', 'wait']);
 
-  const obj = extractFirstJsonObject(rawText);
-  if (!obj) return fallback;
-
+function normalizeSingleAction(obj) {
+  if (!obj || typeof obj !== 'object') return null;
   const action = String(obj.action || '').trim().toLowerCase();
-  if (!ALLOWED_ACTIONS.has(action)) return fallback;
+  if (!ALLOWED_ACTIONS.has(action) || action === 'batch') return null;
 
   const decision = {
     action,
     statusText: normalizeText(obj.statusText || defaultStatusForAction(action), 24),
     targetText: normalizeText(obj.targetText, 48),
-    reason: normalizeText(obj.reason, 120),
+    reason: normalizeText(obj.reason, 48),
   };
 
   if (action === 'tap') {
-    if (!Number.isFinite(Number(obj.x)) || !Number.isFinite(Number(obj.y))) {
-      return fallback;
-    }
+    if (!Number.isFinite(Number(obj.x)) || !Number.isFinite(Number(obj.y))) return null;
     decision.x = clampInt(obj.x, 0, 1000, 500);
     decision.y = clampInt(obj.y, 0, 1000, 500);
   } else if (action === 'swipe') {
@@ -252,20 +273,57 @@ export function parseAgentDecisionJson(rawText) {
     decision.y = clampInt(obj.y, 0, 1000, 720);
     decision.x2 = clampInt(obj.x2, 0, 1000, 500);
     decision.y2 = clampInt(obj.y2, 0, 1000, 260);
-    decision.durationMs = clampInt(obj.durationMs, 180, 1200, 420);
+    decision.durationMs = clampInt(obj.durationMs, 160, 1000, 340);
   } else if (action === 'input') {
     decision.text = normalizeText(obj.text, 80);
-    if (!decision.text) return fallback;
+    if (!decision.text) return null;
     if (Number.isFinite(Number(obj.x)) && Number.isFinite(Number(obj.y))) {
       decision.x = clampInt(obj.x, 0, 1000, 500);
       decision.y = clampInt(obj.y, 0, 1000, 120);
     }
     decision.submit = Boolean(obj.submit);
   } else if (action === 'wait') {
-    decision.waitMs = clampInt(obj.waitMs, 500, 3000, 1200);
+    decision.waitMs = clampInt(obj.waitMs, 300, 1500, 600);
   }
 
   return decision;
+}
+
+export function parseAgentDecisionJson(rawText) {
+  const fallback = {
+    action: 'wait',
+    waitMs: 600,
+    statusText: '等待页面加载…',
+    reason: 'parse fallback',
+  };
+
+  const obj = extractFirstJsonObject(rawText);
+  if (!obj) return fallback;
+
+  if (Array.isArray(obj.actions) && obj.actions.length > 0) {
+    const validSteps = obj.actions
+      .slice(0, 3)
+      .map((stepObj) => normalizeSingleAction(stepObj))
+      .filter((s) => s && BATCHABLE_ACTIONS.has(s.action));
+    if (validSteps.length >= 2) {
+      return {
+        action: 'batch',
+        actions: validSteps,
+        statusText: normalizeText(obj.statusText || validSteps[0].statusText || '正在连续操作…', 24),
+        targetText: normalizeText(validSteps.map((s) => s.targetText).filter(Boolean).join('+'), 48),
+        reason: normalizeText(obj.reason, 48),
+      };
+    }
+    if (validSteps.length === 1) {
+      return {
+        ...validSteps[0],
+        statusText: normalizeText(obj.statusText || validSteps[0].statusText, 24),
+        reason: normalizeText(obj.reason || validSteps[0].reason, 48),
+      };
+    }
+  }
+
+  return normalizeSingleAction(obj) || fallback;
 }
 
 function defaultStatusForAction(action) {
@@ -278,8 +336,12 @@ function defaultStatusForAction(action) {
       return '正在输入信息…';
     case 'back':
       return '正在返回上一页…';
+    case 'batch':
+      return '正在连续选择…';
     case 'handoff_payment':
       return '已到付款页，请亲自付款';
+    case 'handoff_confirm':
+      return '已准备好，请核对后亲自确认';
     case 'done':
       return '已完成操作';
     case 'need_user':
@@ -291,44 +353,85 @@ function defaultStatusForAction(action) {
 
 export function buildPhoneAgentMessages(payload = {}) {
   const {
+    taskType = 'food_order',
     brand = '',
     store = '',
     item = '',
     specs = '',
+    goal = '',
+    origin = '',
+    destination = '',
+    rideType = '',
     channel = 'auto',
+    platform = '',
     miniProgramName = '',
     packageName = '',
     activityName = '',
     step = 1,
-    maxSteps = 18,
+    maxSteps = 24,
     history = [],
     uiNodes = [],
     screenshotBase64 = '',
   } = payload;
 
   const isWechat = packageName === 'com.tencent.mm';
+  const isTaobaoFlash =
+    platform === 'taobao_flash' ||
+    channel === 'taobao_flash' ||
+    (taskType === 'food_order' && packageName === 'com.taobao.taobao');
   const isDelivery =
-    channel === 'delivery' ||
-    packageName === 'com.sankuai.meituan.takeoutnew' ||
-    packageName === 'com.sankuai.meituan' ||
-    packageName === 'me.ele';
+    taskType === 'food_order' &&
+    (channel === 'delivery' ||
+      platform === 'meituan' ||
+      platform === 'meituan_waimai' ||
+      platform === 'eleme' ||
+      packageName === 'com.sankuai.meituan.takeoutnew' ||
+      packageName === 'com.sankuai.meituan' ||
+      packageName === 'me.ele');
   const targetMini = miniProgramName || brand || '目标小程序';
 
-  const channelGuide = isWechat
-    ? `微信内：首页可下滑 (500,220->500,780) 拉出最近小程序，或点搜索进入「${targetMini}」。`
-    : isDelivery
-      ? '外卖软件内：先搜品牌/门店→进匹配门店→选商品与规格加购→去结算→立刻 handoff_payment。'
-      : '遇到广告/领券弹窗先关（×/跳过）。';
+  let taskGoalLine = '';
+  let channelGuide = '';
+
+  if (taskType === 'ride_hail') {
+    taskGoalLine = '目标：完成出发地/目的地填写与候选选择，选中车型后停在呼叫确认页（绝不点击呼叫/叫车按钮！）。';
+    channelGuide = isWechat
+      ? `【微信滴滴】进入「${targetMini || '滴滴出行'}」小程序→填目的地并选候选→选车型→看到预估价与呼叫按钮立刻 handoff_confirm。`
+      : '【打车流程】先点目的地输入框并用 input 输入目的地→点匹配候选地点→若指定车型则勾选对应车型→只要看到预估价格及「立即呼叫/呼叫快车/确认打车」按钮，立刻返回 action="handoff_confirm"。';
+  } else if (taskType === 'general') {
+    taskGoalLine = '目标：按用户任务目标逐步操作（搜索/筛选/选规格/加购/填表），到达付款、下单、预订、发送或删除确认前立刻停下交由用户确认。';
+    channelGuide = isWechat
+      ? `【微信小程序】下滑 (500,220->500,780) 或搜索打开「${targetMini}」，再按任务目标操作。`
+      : '【通用操作】遇广告弹窗先关；搜索框直接 1 步 input 提交；同一弹窗内多个筛选/选项可用 actions 批量点击（最多3个）；临近支付/下单/预订/发送/删除立刻 handoff_confirm。';
+  } else {
+    taskGoalLine = '目标：选好指定品牌/门店/商品/规格，加入购物车并进入「确认订单/结算页」。';
+    channelGuide = isWechat
+      ? `【微信小程序】首页可下滑 (500,220->500,780) 拉出最近小程序，或点右上角搜索进入「${targetMini}」。`
+      : isTaobaoFlash
+        ? '【淘宝闪购】若在淘宝首页，精准点顶部「闪购」Tab（y≈50..90，别误点旁边的「飞猪/国补」）；进闪购后再用顶部搜索框 input 搜索品牌/门店→进店搜商品→规格弹窗可用 actions 一次连点多个规格+「选好了」→去结算→handoff_payment。'
+        : isDelivery
+        ? '【美团/美团外卖/饿了么】页面最顶部 y≈60..160 的长条搜索栏（滚动热词别被迷惑）禁止先 tap，直接一步返回 input（例如 {"action":"input","x":450,"y":105,"text":"品牌名","submit":true,"targetText":"顶部搜索框","statusText":"搜索品牌…","reason":"直搜品牌"}）→进匹配门店→搜商品→规格弹窗可用 actions 一次连点多个规格+「选好了」→去结算→handoff_payment。'
+          : '【页面处理】遇到广告/领券弹窗先关闭（×/跳过/暂不领取）。';
+  }
+
+  const redLine = taskType === 'ride_hail'
+    ? '红线：严禁点击「立即呼叫/呼叫快车/呼叫特惠/确认呼叫/确认打车/一键叫车/立即支付/确认支付」；到达叫车确认页立刻返回 action="handoff_confirm"。'
+    : '红线：严禁点击任何支付/提交订单/立即付款/确认支付/微信支付/支付宝支付/立即购买/确认预订/确认发送/确认删除按钮；到确认/结算页立刻返回 action="handoff_payment"（非支付类确认用 handoff_confirm）。';
 
   const systemPrompt = [
-    '你是安卓 GUI 代点单助手 CCA。根据截图和控件输出下一步唯一动作 JSON（不要 markdown/解释）。',
+    '你是安卓 GUI 代操作助手 CCA。根据截图和控件输出下一步动作 JSON（纯 JSON，无 markdown，reason≤25字）。',
     '坐标为 0..1000 归一化整数（左上 0,0，右下 1000,1000）。',
-    '目标：选好品牌/门店/商品/规格，加购并进入确认订单/结算页。',
-    '红线：严禁点击任何支付/提交订单/立即付款/确认支付/微信支付/支付宝支付/免密支付/立即买单按钮；已到结算页立刻返回 action="handoff_payment"。',
-    '搜索输入框请用 1 步完成：{"action":"input","x":..,"y":..,"text":"...","submit":true,"statusText":"...","reason":"..."}（不要拆成先点再输入）。',
+    taskGoalLine,
+    redLine,
+    '提速原则：只要屏上有可点目标或搜索框就立刻操作，绝不要随意 wait（仅白屏/转圈加载才 wait）；若系统弹出「允许打开应用」弹窗则返回 wait。',
+    '同屏连点：同一弹窗多个安全选项（如选大杯+热+选好了）可用 {"actions":[{...},{...},{...}],"statusText":"...","reason":"..."} 最多3步一次完成。',
     channelGuide,
-    '登录/验证码/无法定位/卡住返回 action="need_user"。',
-    '可选 action：tap / swipe / input / back / wait / handoff_payment / done / need_user。',
+    '防死循环：绝不连续2步点同区域无变化；登录/验证码/卡住返回 need_user。',
+    '示例：{"action":"tap","x":520,"y":680,"targetText":"去结算","statusText":"前往结算…","reason":"已加购"}',
+    '{"action":"input","x":450,"y":105,"text":"瑞幸咖啡","submit":true,"targetText":"顶部搜索框","statusText":"搜索瑞幸…","reason":"直搜品牌"}',
+    '{"actions":[{"action":"tap","x":200,"y":580,"targetText":"大杯"},{"action":"tap","x":200,"y":680,"targetText":"热"},{"action":"tap","x":500,"y":940,"targetText":"选好了"}],"statusText":"选规格并确认…","reason":"同屏连点"}',
+    '{"action":"handoff_payment","statusText":"已到结算页，请亲自付款","reason":"支付前交还"}',
+    '{"action":"handoff_confirm","statusText":"已准备好，请亲自确认","reason":"确认前交还"}',
   ].join('\n');
 
   const compactHistory = (Array.isArray(history) ? history : [])
@@ -343,16 +446,26 @@ export function buildPhoneAgentMessages(payload = {}) {
     });
 
   const compactNodes = (Array.isArray(uiNodes) ? uiNodes : [])
-    .slice(0, 45)
+    .slice(0, 75)
     .map((n) => {
       const label = normalizeText(n?.text || n?.desc || '', 32);
       const b = Array.isArray(n?.bounds) && n.bounds.length === 4 ? n.bounds.join(',') : '';
-      const flags = [n?.clickable ? 'click' : '', n?.editable ? 'edit' : ''].filter(Boolean).join('|');
+      const flags = [
+        n?.clickable ? 'click' : '',
+        n?.editable ? 'edit' : '',
+        n?.id ? `id=${normalizeText(n.id, 24)}` : '',
+      ].filter(Boolean).join('|');
       return `[${b}]${flags ? `(${flags})` : ''} ${label || '(无文字)'}`;
     });
 
+  const taskSummary = taskType === 'ride_hail'
+    ? `打车任务：平台=${platform || brand || '未指定'} | 出发地=${origin || '当前位置'} | 目的地=${destination || item || '未指定'} | 车型=${rideType || specs || '经济/快车'}`
+    : taskType === 'general'
+      ? `通用任务：应用=${brand || platform || '未指定'} | 目标=${goal || item || '未指定'}`
+      : `代点任务：品牌=${brand || '未指定'} | 门店=${store || '最近门店'} | 商品=${item || '未指定'} | 规格=${specs || '默认'} | 渠道=${channel}${platform ? ` | 平台=${platform}` : ''}`;
+
   const userText = [
-    `代点任务：品牌=${brand || '未指定'} | 门店=${store || '最近门店'} | 商品=${item || '未指定'} | 规格=${specs || '默认'} | 渠道=${channel}`,
+    taskSummary,
     miniProgramName ? `目标小程序：${miniProgramName}` : '',
     `进度：第 ${step}/${maxSteps} 步`,
     `当前前台：${packageName || '未知'}${activityName ? ` / ${activityName}` : ''}`,
@@ -441,6 +554,7 @@ export function listPhoneAgentSessions() {
 export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) {
   const {
     sessionId = `pa-${Date.now()}`,
+    taskType = 'food_order',
     brand = '',
     store = '',
     item = '',
@@ -450,7 +564,7 @@ export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) 
     activityName = '',
     uiNodes = [],
     step = 1,
-    maxSteps = 18,
+    maxSteps = 24,
   } = payload;
 
   const preCheck = isPaymentScreen({ packageName, activityName, uiNodes, brand });
@@ -497,7 +611,7 @@ export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) 
           model: directTarget.model,
           stream: false,
           temperature: 0.1,
-          max_tokens: 600,
+          max_tokens: 260,
           messages,
         }),
       });
@@ -556,8 +670,11 @@ export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) 
   }
 
   let decision = parseAgentDecisionJson(content);
+  const coords = Number.isFinite(decision.x) && Number.isFinite(decision.y)
+    ? `(${decision.x},${decision.y})`
+    : '';
   console.log(
-    `[cca-hub] [phone-agent] step=${step}/${maxSteps} via=${via} ${Date.now() - startedAt}ms -> ${decision.action}${decision.targetText ? ' ' + decision.targetText : ''}`
+    `[cca-hub] [phone-agent] step=${step}/${maxSteps} via=${via} ${Date.now() - startedAt}ms -> ${decision.action}${coords}${decision.targetText ? ' [' + decision.targetText + ']' : ''} | ${decision.statusText}`
   );
   let guardrailTriggered = false;
 
@@ -566,20 +683,28 @@ export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) 
     activityName,
     uiNodes,
     brand,
+    taskType,
     decision,
   });
 
   if (postCheck.blocked) {
     guardrailTriggered = true;
+    const handoffAction = postCheck.handoffAction || 'handoff_payment';
     decision = {
-      action: 'handoff_payment',
-      statusText: '已到付款页，请亲自确认付款',
+      action: handoffAction,
+      statusText:
+        handoffAction === 'handoff_confirm'
+          ? taskType === 'ride_hail'
+            ? '已到叫车页，请亲自确认呼叫'
+            : '已到关键确认页，请亲自核对'
+          : '已到付款页，请亲自确认付款',
       reason: postCheck.reason,
     };
   }
 
   const state =
     decision.action === 'handoff_payment' ||
+    decision.action === 'handoff_confirm' ||
     decision.action === 'done' ||
     decision.action === 'need_user'
       ? decision.action

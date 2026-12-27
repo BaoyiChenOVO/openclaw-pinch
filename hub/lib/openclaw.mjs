@@ -178,6 +178,7 @@ export async function runOpenClawCli(args, timeoutMs = 20_000) {
     maxBuffer: 2 * 1024 * 1024,
     env: {
       ...process.env,
+      OPENCLAW_CONFIG_PATH: OPENCLAW_CONFIG,
       PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
     },
   });

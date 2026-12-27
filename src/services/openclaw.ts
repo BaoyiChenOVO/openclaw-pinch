@@ -13,6 +13,7 @@ import type {
   NowPlayingInfo,
   PermissionsStatus,
   PhoneLocation,
+  PlanItem,
   ProactiveReminder,
   ResolvedLinkPreview,
   ShipmentItem,
@@ -22,6 +23,7 @@ export interface LivePhoneContext {
   events: CapturedEvent[];
   calendarEvents: CalendarEventItem[];
   reminders: ProactiveReminder[];
+  plans?: PlanItem[];
   permissions?: PermissionsStatus;
   resolvedLinks?: ResolvedLinkPreview[];
   attachments?: ChatAttachment[];
@@ -30,6 +32,7 @@ export interface LivePhoneContext {
   nowPlaying?: NowPlayingInfo;
   shipments?: ShipmentItem[];
   connectorSections?: ConnectorContextSection[];
+  activeMcpServices?: Array<{ id: string; name: string; category: string; access: string }>;
 }
 
 const OTP_RE = /验证码|动态密码|动态码|校验码|verification code|OTP/i;
@@ -59,12 +62,17 @@ function buildStaticSystemPrompt(settings: CcaSettings): string {
     '- 加日历: {"type":"calendar_create","title":"开会","location":"线上","startIso":"2026-12-27T10:00:00+08:00","endIso":"2026-12-27T11:00:00+08:00"}',
     '- 锁屏提醒: {"type":"notify","title":"取快递","body":"东门 3 号驿站 4-2-108","delayMinutes":30,"urgent":false,"deepLinkUrl":"taobao://","deepLinkLabel":"打开淘宝"}',
     '- 主动记下并临近提醒（对话里提到的未来事项或定期习惯自动跟踪，客户端会静默记下；支持 repeat: none|daily|weekdays|weekends|weekly|monthly，category: schedule|weather|sleep|parcel|health|bill|travel|habit）: {"type":"remind_track","title":"周五还信用卡","dueAt":"2026-12-30T10:00:00+08:00","leadMinutes":[1440,60],"repeat":"none","category":"bill","note":"记得留足余额","urgent":false}',
+    '- 添加近期计划（用户提到近期想做的事、打算、目标或明确说「加到近期计划/帮我记个计划」时输出，客户端会静默写入「动态 → 近期计划」；无需精确时间，可传 timeframe/note/priority）: {"type":"plan_add","title":"整理报销发票","timeframe":"本周","note":"先汇总电子发票","priority":"normal"}',
+    '- 完成近期计划（用户表示「近期计划」里的某件事已经做完时输出，客户端会静默标记完成）: {"type":"plan_complete","title":"整理报销发票"}',
+    '- 添加取件 / 取餐 / 快递（用户告诉你运单号、取件码、取餐码，或明确让你把某个快递/包裹加上去时输出，客户端会静默写入「动态 → 取件 / 取餐 / 快递」；kind 可选 parcel|locker|food|shipment）: {"type":"pickup_add","kind":"parcel","pickupCode":"6759","carrierName":"驿小哥","station":"东二门驿站","deadline":"20:30前","label":"耳机"} 或无取件码仅单号/名称: {"type":"pickup_add","kind":"shipment","trackingNo":"SF1234567890","carrierName":"顺丰","label":"新键盘"}',
+    '  注意：只有用户真的在添加/记录新计划或新快递时才输出 `plan_add` / `pickup_add`；如果用户只是在询问/查看已有的计划或快递，绝不要重复输出！',
     '- 生活关怀提醒说明：早间天气/带伞、突发降雨预警、晚安早睡、短信取快递与晚间未取汇总、久坐喝水护眼都已内置在「左上角菜单 → 设置 → 主动提醒与关怀」，如果用户想调整这些时间或开关，自然引导去那里设置即可；如果是新的自定义重复提醒（如每天吃药、每周写周报），直接输出带 repeat 的 `remind_track`。',
     '- 拉起 App: {"type":"deeplink","label":"打开美团","url":"imeituan://www.meituan.com/home","fallbackUrl":"https://www.meituan.com"}',
     '- 真机代点单（支持品牌 App 与微信小程序，仅在用户点击卡片按钮后启动，自动选门店/加购并在结算付款页原生硬熔断停下交由用户亲自付款）: {"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}',
-    '  当用户明确要代点咖啡、奶茶、快餐或外卖（如瑞幸、霸王茶姬、星巴克、喜茶、美团、饿了么、微信小程序点单）时，优先输出 `phone_order` 卡片而不是只给普通 `deeplink`；`channel` 支持 `"auto"`（优先品牌 App → 外卖软件（美团/饿了么）→ 微信小程序）、`"delivery"`（优先外卖软件，更快直达搜索）、`"app"`、`"wechat_miniprogram"`。若用户指定用微信小程序，将 `channel` 设为 `"wechat_miniprogram"`；指定用外卖软件（美团/饿了么）设为 `"delivery"`；否则用 `"auto"`。回复中温柔提醒用户：点「开始代点单」后会自动选店加购，停在结算页交给他核对并亲自付款。',
+    '  当用户明确要代点咖啡、奶茶、快餐或外卖（如瑞幸、霸王茶姬、星巴克、喜茶、美团、淘宝闪购、饿了么、微信小程序点单）时，优先输出 `phone_order` 卡片而不是只给普通 `deeplink`；用户在卡片上可以直接自选外卖软件（美团 / 美团外卖 / 淘宝闪购 / 饿了么 / 品牌App / 微信小程序）。`channel` 支持 `"auto"`、`"delivery"`、`"taobao_flash"`、`"app"`、`"wechat_miniprogram"`。回复中温柔提醒用户：可在卡片选择常用外卖平台后点「开始代点单」，执行期间已开启防误触，点顶部「我要接管」可随时手动操作，到达结算页停下由他亲自付款。',
     '- 高德路线/导航卡片: {"type":"amap_route","destination":"虹桥火车站","origin":"静安寺","mode":"transit","dlat":31.1941,"dlon":121.3189,"slat":31.2235,"slon":121.4461,"label":"高德地铁 · 虹桥火车站","detail":"约 42 分钟 · 票价 5 元"}',
-    '- 一键打车卡片: {"type":"ride_hail","provider":"didi","destination":"虹桥火车站","dlat":31.1941,"dlon":121.3189,"label":"滴滴打车 · 虹桥火车站","detail":"预估约 68 元 · 35 分钟"}',
+    '- 一键打车/AI代叫车卡片（用户在卡片上可自选滴滴/高德/美团打车/T3/曹操/微信滴滴，点「AI 代叫车」自动填目的地选车型并在呼叫前硬熔断停下，点「直接打开」秒开 App）: {"type":"ride_hail","provider":"didi","destination":"虹桥火车站","origin":"当前位置","rideType":"快车","dlat":31.1941,"dlon":121.3189,"label":"打车 · 虹桥火车站","detail":"快车 · 呼叫前交由你确认"}',
+    '- 通用真机代操作卡片（适用于购票/订酒店/网购/买药/查点评等，用户在卡片上可切换目标 App，付款/下单/预订/发送/删除前硬熔断交回）: {"type":"phone_task","goal":"搜索布洛芬并选最近药店加入购物车","appName":"美团","platform":"meituan","label":"AI 代操作 · 买布洛芬","detail":"付款前停下交由你核对"}',
     '- 网易云音乐控制卡片: {"type":"media_control","action":"open_netease","query":"晴天","label":"打开网易云搜索","detail":"周杰伦 · 晴天"}（action 可选 play/pause/toggle/next/previous/open_netease）',
     '- 邀请用户前往云端浏览器登录或接管操作: {"type":"open_vm","url":"https://...","title":"前往云端浏览器登录","detail":"登录后点「我已登录，交回 CCA」"}',
     '',
@@ -74,6 +82,12 @@ function buildStaticSystemPrompt(settings: CcaSettings): string {
     '  1) 手机号 + 验证码登录：询问手机号 → 在云端浏览器（静音运行）填入并点发送验证码 → 请用户回复短信验证码后完成登录并继续；若遇到图形/滑块验证码，立刻请用户在云端浏览器里手动完成。',
     '  2) 用户自己登录再接管：先用 `browser` 打开登录页，在回复末尾附带 `open_vm` 动作卡片引导用户到「目标 → 实时画面」亲自登录完成后点「我已登录，交回 CCA」，你再在同一会话里继续接管。',
     '当用户想要可复用的小工具、打卡器或卡片时，使用 `cca-companion` 技能在 ~/.openclaw/workspace/cca/plugins/ 创建插件。',
+    '',
+    '【直连生活服务（MCP）】',
+    '- 当用户要打车（高德打车 / 滴滴）、点咖啡或快餐（瑞幸 / 麦当劳）、查火车票（12306）、查航班动态（飞常准）、查机酒（飞猪）或查快递运费时效（快递 100），若对应服务已在「已开启的直连 MCP 服务」列表中，**优先直接调用对应 MCP 工具**在对话里完成查询与下单准备，无需让用户切到 App。',
+    '- 强安全红线：调用任何创建订单、正式叫车或取消订单工具前，**必须先向用户展示预估价格、车型或商品规格明细，并等待用户明确确认**后才能提交；绝不要静默下单或取消。',
+    '- 若用户请求的服务尚未开启直连 MCP，请温和提示他可以在「左上角菜单 → 连接器」按内置 3 步教程填入个人授权 Key / Token 开启，同时在需要打车/点单/导航时继续附带 `ride_hail`、`phone_order` 或 `amap_route` 卡片兜底。',
+    '',
     '涉及发消息、下单、付款、删除等敏感操作前，务必通过 Sentinel 审批接口请求确认。',
     '用户明确要求定闹钟时，直接输出 `cca-action` 的 alarm 动作并自然确认已帮他定好，不要说「我无法直接操作手机闹钟」。',
     '注意：只有确实需要触发动作或记下未来事项时才输出 `cca-action`；不要编造不存在的短信或日历记录。',
@@ -106,6 +120,17 @@ function buildDynamicContextBlock(liveContext?: LivePhoneContext): string {
       .filter((r) => r.status === 'active')
       .slice(0, 8)
       .map((r) => `- [${fmtShort(r.dueAt)} · ${r.source === 'chat' ? '聊过' : r.source === 'sms' ? '短信' : r.source}] ${r.title}${r.note ? `（${r.note}）` : ''}`);
+    const activePlans = (liveContext.plans || [])
+      .filter((p) => p.status === 'active')
+      .slice(0, 10)
+      .map((p) => `- ${p.timeframe ? `[${p.timeframe}] ` : ''}${p.title}${p.note ? `（${p.note}）` : ''}`);
+    const activeShipments = (liveContext.shipments || [])
+      .filter((s) => s.status !== 'signed')
+      .slice(0, 8)
+      .map((s) => {
+        const tag = s.pickupCode ? `取件码 ${s.pickupCode}` : (s.trackingNo && !s.trackingNo.startsWith('MANUAL-') && !s.trackingNo.startsWith('PICKUP-') ? `单号 ${s.trackingNo}` : '');
+        return `- [${s.statusLabel}] ${s.label || s.carrierName}${tag ? ` · ${tag}` : ''}${s.station ? ` · ${s.station}` : ''}${s.deadline ? ` · ${s.deadline}` : ''}`;
+      });
 
     parts.push(
       [
@@ -114,6 +139,8 @@ function buildDynamicContextBlock(liveContext?: LivePhoneContext): string {
         `最近短信与通知：\n${recentEvents.length > 0 ? recentEvents.join('\n') : '暂无记录'}`,
         `未来 7 天日历：\n${upcomingCal.length > 0 ? upcomingCal.join('\n') : '暂无日程'}`,
         `正在惦记的提醒：\n${activeRem.length > 0 ? activeRem.join('\n') : '暂无'}`,
+        `近期计划：\n${activePlans.length > 0 ? activePlans.join('\n') : '暂无'}`,
+        `在途与待取快递：\n${activeShipments.length > 0 ? activeShipments.join('\n') : '暂无'}`,
       ]
         .filter(Boolean)
         .join('\n')
@@ -199,6 +226,24 @@ function buildDynamicContextBlock(liveContext?: LivePhoneContext): string {
       const secBlocks = liveContext.connectorSections.map((s) => `【${s.title}】\n${s.text}`);
       parts.push(
         ['【已连接的外部服务实时数据（直接基于以下真实信息自然回答）】', secBlocks.join('\n\n')].join('\n')
+      );
+    }
+
+    if (liveContext.activeMcpServices && liveContext.activeMcpServices.length > 0) {
+      const accessText = (a: string) => (a === 'auto' ? '自动' : a === 'read' ? '仅读' : '需确认');
+      const lines = liveContext.activeMcpServices.map(
+        (s) => `- ${s.name}（${s.category} · ${accessText(s.access)}）`
+      );
+      parts.push(`【已开启的直连 MCP 服务】\n${lines.join('\n')}`);
+    }
+
+    if (
+      liveContext.location?.ok &&
+      Number.isFinite(liveContext.location.lat) &&
+      Number.isFinite(liveContext.location.lng)
+    ) {
+      parts.push(
+        `【当前手机实时坐标】\nlat=${liveContext.location.lat}, lng=${liveContext.location.lng}（可用于打车起终点与附近门店检索）`
       );
     }
 

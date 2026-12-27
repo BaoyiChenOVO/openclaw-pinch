@@ -1,7 +1,7 @@
 {
-  "name": "CCA",
-  "short_name": "CCA",
-  "description": "OpenClaw 极简个人助手壳",
+  "name": "小钳子",
+  "short_name": "小钳子",
+  "description": "OpenClaw Pinch — 面向中文生活场景的开源个人 AI 伴侣",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090B",

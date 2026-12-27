@@ -37,7 +37,7 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
         if (nm.getNotificationChannel(CHANNEL_DEFAULT) == null) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_DEFAULT,
-                "CCA 个人提醒",
+                "小钳子个人提醒",
                 NotificationManager.IMPORTANCE_HIGH
             );
             ch.setDescription("普通锁屏可交互提醒");
@@ -48,7 +48,7 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
         if (nm.getNotificationChannel(CHANNEL_URGENT) == null) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_URGENT,
-                "CCA 紧急提醒",
+                "小钳子紧急提醒",
                 NotificationManager.IMPORTANCE_HIGH
             );
             ch.setDescription("高优先级锁屏提醒（震动与提示音）");
@@ -66,7 +66,7 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
         if (nm.getNotificationChannel(CHANNEL_BIG_CODE) == null) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_BIG_CODE,
-                "CCA 锁屏大字取餐码",
+                "小钳子锁屏大字取餐码",
                 NotificationManager.IMPORTANCE_HIGH
             );
             ch.setDescription("餐饮/咖啡/外卖柜取餐码锁屏大字高亮展示");
@@ -225,7 +225,7 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.drawable.ic_cca_notify)
-            .setContentTitle(title != null && !title.isEmpty() ? title : "CCA 提醒")
+            .setContentTitle(title != null && !title.isEmpty() ? title : "小钳子提醒")
             .setContentText(body != null ? body : "")
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body != null ? body : ""))
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

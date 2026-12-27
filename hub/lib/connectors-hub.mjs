@@ -29,30 +29,68 @@ export async function saveShipments(items) {
 }
 
 export async function upsertShipment(input) {
-  const trackingNo = String(input?.trackingNo || '').trim().toUpperCase().slice(0, 32);
-  if (!trackingNo) throw Object.assign(new Error('trackingNo required'), { status: 400 });
-  const items = await listShipments();
+  const rawTracking = String(input?.trackingNo || '').trim().toUpperCase().slice(0, 32);
+  const rawCode = String(input?.pickupCode || '').trim().toUpperCase().slice(0, 32);
+  const rawLabel = input?.label !== undefined ? String(input.label).trim().slice(0, 60) : '';
+  const rawCarrier = String(input?.carrierName || '').trim().slice(0, 40);
+  const rawNote = input?.note !== undefined ? String(input.note || '').trim().slice(0, 200) : '';
+  const rawLatestTrace = input?.latestTrace !== undefined ? String(input.latestTrace).slice(0, 200) : '';
   const now = Date.now();
-  const inferred = inferCarrier(input.carrierName || '', trackingNo);
-  const idx = items.findIndex((it) => it.trackingNo === trackingNo);
+
+  let trackingNo = rawTracking;
+  if (!trackingNo) {
+    if (rawCode) {
+      trackingNo = `PICKUP-${rawCode}`;
+    } else if (rawLabel || rawCarrier || rawNote) {
+      trackingNo = `MANUAL-${now}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    } else {
+      throw Object.assign(new Error('trackingNo or pickupCode or label required'), { status: 400 });
+    }
+  }
+
+  const validKinds = new Set(['parcel', 'locker', 'food', 'shipment']);
+  const inputKind = validKinds.has(String(input?.kind || '')) ? String(input.kind) : '';
+  const kind = inputKind || (rawCode ? 'parcel' : 'shipment');
+
+  const items = await listShipments();
+  const inferred = inferCarrier(rawCarrier, trackingNo);
+  let idx = items.findIndex((it) => it.trackingNo === trackingNo);
+  if (idx === -1 && rawCode && !rawTracking) {
+    idx = items.findIndex((it) => String(it.pickupCode || '').trim().toUpperCase() === rawCode);
+  }
   const prev = idx >= 0 ? items[idx] : null;
+  const isFreshReadd = Boolean(
+    prev &&
+    prev.status === 'signed' &&
+    (input?.status || input?.source === 'chat' || input?.source === 'manual')
+  );
+
+  const defaultStatus = rawCode ? 'arrived' : (trackingNo.startsWith('MANUAL-') ? 'in_transit' : 'shipped');
+  const defaultStatusLabel = rawCode
+    ? (kind === 'food' ? '待取餐' : '待取件')
+    : (trackingNo.startsWith('MANUAL-') ? '待收货' : '运输中');
+
+  const status = input?.status || (prev && prev.status !== 'signed' ? prev.status : defaultStatus);
+  const statusLabel = input?.statusLabel || (prev && prev.status !== 'signed' ? prev.statusLabel : defaultStatusLabel);
+
   const record = {
     id: prev?.id || `shp-${now}-${Math.random().toString(36).slice(2, 6)}`,
     trackingNo,
-    carrierCode: input.carrierCode || prev?.carrierCode || inferred.code,
-    carrierName: input.carrierName || prev?.carrierName || inferred.name,
-    label: input.label !== undefined ? String(input.label).trim().slice(0, 60) : (prev?.label || ''),
-    status: input.status || prev?.status || 'shipped',
-    statusLabel: input.statusLabel || prev?.statusLabel || '运输中',
-    latestTrace: input.latestTrace !== undefined ? String(input.latestTrace).slice(0, 200) : (prev?.latestTrace || ''),
-    latestTime: input.latestTime || prev?.latestTime || '',
-    pickupCode: input.pickupCode || prev?.pickupCode || '',
-    station: input.station || prev?.station || '',
-    deadline: input.deadline !== undefined ? String(input.deadline || '').slice(0, 40) : (prev?.deadline || ''),
-    smsEventId: input.smsEventId || prev?.smsEventId || '',
-    traces: Array.isArray(input.traces) ? input.traces.slice(0, 6) : (prev?.traces || []),
-    source: input.source || prev?.source || 'manual',
-    createdAt: prev?.createdAt || now,
+    carrierCode: input?.carrierCode || prev?.carrierCode || inferred.code,
+    carrierName: rawCarrier || prev?.carrierName || inferred.name,
+    kind: inputKind || prev?.kind || kind,
+    label: input?.label !== undefined ? rawLabel : (prev?.label || ''),
+    status,
+    statusLabel,
+    latestTrace: input?.latestTrace !== undefined ? rawLatestTrace : (rawNote || prev?.latestTrace || ''),
+    latestTime: input?.latestTime || prev?.latestTime || '',
+    pickupCode: rawCode || prev?.pickupCode || '',
+    station: input?.station !== undefined ? String(input.station || '').trim().slice(0, 80) : (prev?.station || ''),
+    deadline: input?.deadline !== undefined ? String(input.deadline || '').slice(0, 40) : (prev?.deadline || ''),
+    smsEventId: input?.smsEventId || prev?.smsEventId || '',
+    traces: Array.isArray(input?.traces) ? input.traces.slice(0, 6) : (prev?.traces || []),
+    source: input?.source || prev?.source || 'manual',
+    createdAt: isFreshReadd ? now : (prev?.createdAt || now),
     updatedAt: now,
   };
   if (idx >= 0) items[idx] = record;
@@ -81,7 +119,7 @@ export async function refreshAllShipments({ notify = true } = {}) {
 
   let updated = 0;
   for (const shp of items) {
-    if (shp.status === 'signed' || shp.trackingNo.startsWith('PICKUP-')) continue;
+    if (shp.status === 'signed' || shp.trackingNo.startsWith('PICKUP-') || shp.trackingNo.startsWith('MANUAL-')) continue;
     try {
       const res = await queryKuaidi100({
         key,

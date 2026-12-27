@@ -79,6 +79,13 @@ export async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
 export function formatFriendlyToolLabel(name) {
   const raw = String(name || '').toLowerCase();
   if (!raw) return '处理工具';
+  if (/amap_car|taxi|ride|didi|driver/.test(raw)) return '查询打车服务';
+  if (/luckin|lkcoffee|coffee/.test(raw)) return '查询瑞幸咖啡';
+  if (/mcd|mcdonald|coupon|nutrition/.test(raw)) return '查询麦当劳服务';
+  if (/12306|train|station|ticket/.test(raw)) return '查询 12306 列车';
+  if (/variflight|flight|airport|aviation/.test(raw)) return '查询飞常准航班';
+  if (/fliggy|flyai|hotel/.test(raw)) return '查询飞猪机酒';
+  if (/kuaidi|express|logistics/.test(raw)) return '查询快递物流';
   if (/browser|web_fetch|fetch|playwright|cdp/.test(raw)) return '浏览网页';
   if (/web_search|search/.test(raw)) return '搜索信息';
   if (/read|memory_search|memory_get/.test(raw)) return '查阅资料';

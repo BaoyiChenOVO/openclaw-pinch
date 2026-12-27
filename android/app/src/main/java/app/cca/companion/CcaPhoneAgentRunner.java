@@ -32,6 +32,16 @@ public class CcaPhoneAgentRunner {
     private static final String MEITUAN_WAIMAI_PKG = "com.sankuai.meituan.takeoutnew";
     private static final String MEITUAN_PKG = "com.sankuai.meituan";
     private static final String ELEME_PKG = "me.ele";
+    private static final String TAOBAO_PKG = "com.taobao.taobao";
+    private static final String DIDI_PKG = "com.sdu.didi.psnger";
+    private static final String AMAP_PKG = "com.autonavi.minimap";
+    private static final String T3_PKG = "com.t3go.passenger";
+    private static final String CAOCAO_PKG = "cn.caocaokeji.user";
+    private static final String CTRIP_PKG = "ctrip.android.view";
+    private static final String RAILWAY_PKG = "com.MobileTicket";
+    private static final String DIANPING_PKG = "com.dianping.v1";
+    private static final String FLIGGY_PKG = "com.taobao.trip";
+    private static final String JD_PKG = "com.jingdong.app.mall";
     private static final Map<String, String> BRAND_PACKAGES = new HashMap<>();
 
     static {
@@ -68,6 +78,16 @@ public class CcaPhoneAgentRunner {
         BRAND_PACKAGES.put("必胜客", "com.yumc.pizzahut");
         BRAND_PACKAGES.put("汉堡王", "com.bk.china");
         BRAND_PACKAGES.put("塔斯汀", "com.tastien.app");
+        BRAND_PACKAGES.put("滴滴", DIDI_PKG);
+        BRAND_PACKAGES.put("didi", DIDI_PKG);
+        BRAND_PACKAGES.put("高德", AMAP_PKG);
+        BRAND_PACKAGES.put("amap", AMAP_PKG);
+        BRAND_PACKAGES.put("t3", T3_PKG);
+        BRAND_PACKAGES.put("曹操", CAOCAO_PKG);
+        BRAND_PACKAGES.put("携程", CTRIP_PKG);
+        BRAND_PACKAGES.put("12306", RAILWAY_PKG);
+        BRAND_PACKAGES.put("大众点评", DIANPING_PKG);
+        BRAND_PACKAGES.put("飞猪", FLIGGY_PKG);
     }
 
     private final CcaAccessibilityService service;
@@ -251,27 +271,153 @@ public class CcaPhoneAgentRunner {
     }
 
     private void runLoop(String hubUrl, String token, String sessionId, JSONObject params) {
+        String taskType = params.optString("taskType", "food_order").trim().toLowerCase();
         String brand = params.optString("brand", "").trim();
         String store = params.optString("store", "").trim();
         String item = params.optString("item", "").trim();
         String specs = params.optString("specs", "").trim();
+        String goal = params.optString("goal", "").trim();
+        String origin = params.optString("origin", "").trim();
+        String destination = params.optString("destination", "").trim();
+        String rideType = params.optString("rideType", "").trim();
+        double dlat = params.optDouble("dlat", Double.NaN);
+        double dlon = params.optDouble("dlon", Double.NaN);
         String channel = params.optString("channel", "auto").trim();
+        String platform = params.optString("platform", "").trim().toLowerCase();
         String miniProgramName = params.optString("miniProgramName", brand).trim();
         String explicitPkg = params.optString("appPackage", "").trim();
         String deepLinkUrl = params.optString("deepLinkUrl", "").trim();
         String modelOverride = params.optString("modelOverride", "").trim();
-        int maxSteps = Math.max(5, Math.min(25, params.optInt("maxSteps", 18)));
+        int maxSteps = Math.max(5, Math.min(30, params.optInt("maxSteps", 24)));
 
         String effectiveChannel = channel;
         String targetPkg = resolveBrandPackage(brand, explicitPkg);
         String launchedPkg = "";
 
-        overlay.showRunning("正在打开" + (brand.isEmpty() ? "点单应用" : brand) + "…", () -> stop("已手动停止接管"));
-        emitState(sessionId, "starting", "正在打开" + (brand.isEmpty() ? "点单应用" : brand) + "…", "", brand, 0, maxSteps, false, true);
+        String openLabel = !brand.isEmpty() ? brand : ("ride_hail".equals(taskType) ? "打车应用" : "目标应用");
+        overlay.showRunning("正在打开" + openLabel + "…", () -> stop("已手动接管"), false);
+        emitState(sessionId, "starting", "正在打开" + openLabel + "…", "", brand, 0, maxSteps, false, true);
 
         boolean launched = false;
         String searchKeyword = !brand.isEmpty() ? brand : item;
-        if ("wechat_miniprogram".equalsIgnoreCase(channel)) {
+        String encKw = Uri.encode(searchKeyword.trim());
+        boolean hasKw = !encKw.isEmpty();
+
+        if ("didi".equals(platform)) {
+            launched = launchPackage(DIDI_PKG) || launchDeepLinkInPackage("diditaxi://", DIDI_PKG);
+            if (launched) launchedPkg = DIDI_PKG;
+            effectiveChannel = "ride_hail";
+        } else if ("amap_taxi".equals(platform) || "amap".equals(platform)) {
+            if (!destination.isEmpty()) {
+                String dname = Uri.encode(destination);
+                String taxiUrl = !Double.isNaN(dlat) && !Double.isNaN(dlon)
+                    ? "androidamap://openFeature?featureName=Taxi&sourceApplication=CCA&dlat=" + dlat + "&dlon=" + dlon + "&dname=" + dname + "&dev=0"
+                    : "androidamap://openFeature?featureName=Taxi&sourceApplication=CCA&dname=" + dname;
+                launched = launchDeepLinkInPackage(taxiUrl, AMAP_PKG);
+            }
+            if (!launched) launched = launchPackage(AMAP_PKG);
+            if (launched) launchedPkg = AMAP_PKG;
+            effectiveChannel = "ride_hail";
+        } else if ("meituan_taxi".equals(platform)) {
+            launched = launchPackage(MEITUAN_PKG) || launchPackage(MEITUAN_WAIMAI_PKG);
+            if (launched) launchedPkg = MEITUAN_PKG;
+            effectiveChannel = "ride_hail";
+        } else if ("t3".equals(platform)) {
+            launched = launchPackage(T3_PKG);
+            if (launched) launchedPkg = T3_PKG;
+            effectiveChannel = "ride_hail";
+        } else if ("caocao".equals(platform)) {
+            launched = launchPackage(CAOCAO_PKG);
+            if (launched) launchedPkg = CAOCAO_PKG;
+            effectiveChannel = "ride_hail";
+        } else if ("wechat_didi".equals(platform)) {
+            launched = launchPackage(WECHAT_PKG);
+            if (launched) launchedPkg = WECHAT_PKG;
+            effectiveChannel = "wechat_miniprogram";
+            if (miniProgramName.isEmpty()) miniProgramName = "滴滴出行";
+        } else if ("jd".equals(platform)) {
+            launched = launchPackage(JD_PKG);
+            if (launched) launchedPkg = JD_PKG;
+            effectiveChannel = "general";
+        } else if ("taobao".equals(platform)) {
+            launched = launchPackage(TAOBAO_PKG);
+            if (launched) launchedPkg = TAOBAO_PKG;
+            effectiveChannel = "general";
+        } else if ("ctrip".equals(platform)) {
+            launched = launchPackage(CTRIP_PKG);
+            if (launched) launchedPkg = CTRIP_PKG;
+            effectiveChannel = "general";
+        } else if ("12306".equals(platform)) {
+            launched = launchPackage(RAILWAY_PKG);
+            if (launched) launchedPkg = RAILWAY_PKG;
+            effectiveChannel = "general";
+        } else if ("dianping".equals(platform)) {
+            launched = launchPackage(DIANPING_PKG);
+            if (launched) launchedPkg = DIANPING_PKG;
+            effectiveChannel = "general";
+        } else if ("fliggy".equals(platform)) {
+            launched = launchPackage(FLIGGY_PKG);
+            if (launched) launchedPkg = FLIGGY_PKG;
+            effectiveChannel = "general";
+        } else if ("meituan".equals(platform)) {
+            if (isPackageInstalled(MEITUAN_PKG)
+                && ((hasKw && launchDeepLinkInPackage("imeituan://www.meituan.com/search?q=" + encKw, MEITUAN_PKG))
+                    || launchPackage(MEITUAN_PKG))) {
+                launched = true;
+                launchedPkg = MEITUAN_PKG;
+            } else if (isPackageInstalled(MEITUAN_WAIMAI_PKG)
+                && ((hasKw && launchDeepLinkInPackage("meituanwaimai://waimai.meituan.com/search?query=" + encKw, MEITUAN_WAIMAI_PKG))
+                    || launchPackage(MEITUAN_WAIMAI_PKG))) {
+                launched = true;
+                launchedPkg = MEITUAN_WAIMAI_PKG;
+            }
+            effectiveChannel = "delivery";
+        } else if ("meituan_waimai".equals(platform)) {
+            if (isPackageInstalled(MEITUAN_WAIMAI_PKG)
+                && ((hasKw && launchDeepLinkInPackage("meituanwaimai://waimai.meituan.com/search?query=" + encKw, MEITUAN_WAIMAI_PKG))
+                    || launchPackage(MEITUAN_WAIMAI_PKG))) {
+                launched = true;
+                launchedPkg = MEITUAN_WAIMAI_PKG;
+            } else if (isPackageInstalled(MEITUAN_PKG)
+                && ((hasKw && launchDeepLinkInPackage("imeituan://www.meituan.com/search?q=" + encKw, MEITUAN_PKG))
+                    || launchPackage(MEITUAN_PKG))) {
+                launched = true;
+                launchedPkg = MEITUAN_PKG;
+            }
+            effectiveChannel = "delivery";
+        } else if ("taobao_flash".equals(platform)) {
+            launched = launchPackage(TAOBAO_PKG);
+            if (launched) launchedPkg = TAOBAO_PKG;
+            effectiveChannel = "taobao_flash";
+        } else if ("eleme".equals(platform)) {
+            if (isPackageInstalled(ELEME_PKG)
+                && ((hasKw && launchDeepLinkInPackage("eleme://search?keyword=" + encKw, ELEME_PKG))
+                    || launchPackage(ELEME_PKG))) {
+                launched = true;
+                launchedPkg = ELEME_PKG;
+            }
+            effectiveChannel = "delivery";
+        } else if ("brand_app".equals(platform)) {
+            if (!targetPkg.isEmpty()) {
+                launched = launchPackage(targetPkg);
+                if (launched) {
+                    launchedPkg = targetPkg;
+                    effectiveChannel = "app";
+                }
+            }
+            if (!launched && !deepLinkUrl.isEmpty() && !deepLinkUrl.toLowerCase().startsWith("weixin://")) {
+                launched = launchDeepLink(deepLinkUrl);
+                if (launched && !targetPkg.isEmpty()) launchedPkg = targetPkg;
+                if (launched) effectiveChannel = "app";
+            }
+            if (!launched) {
+                active.set(false);
+                String msg = "未安装该品牌 App，可在卡片切换美团/淘宝闪购/微信";
+                overlay.showHandoff(msg, false);
+                emitState(sessionId, "error", msg, "brand_app_not_installed", brand, 0, maxSteps, false, true);
+                return;
+            }
+        } else if ("wechat_miniprogram".equals(platform) || "wechat_miniprogram".equalsIgnoreCase(channel)) {
             launched = launchPackage(WECHAT_PKG);
             if (launched) launchedPkg = WECHAT_PKG;
             effectiveChannel = "wechat_miniprogram";
@@ -324,6 +470,12 @@ public class CcaPhoneAgentRunner {
         Set<String> allowedPackages = new HashSet<>(Arrays.asList(
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
+            "com.miui.securitycenter",
+            "com.lbe.security.miui",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.huawei.systemmanager",
+            "com.vivo.permissionmanager",
             "android",
             service.getPackageName()
         ));
@@ -334,21 +486,30 @@ public class CcaPhoneAgentRunner {
             allowedPackages.add(MEITUAN_PKG);
             allowedPackages.add(MEITUAN_WAIMAI_PKG);
         }
+        if (TAOBAO_PKG.equals(launchedPkg) || "taobao_flash".equals(effectiveChannel)) {
+            allowedPackages.add(TAOBAO_PKG);
+            allowedPackages.add(ELEME_PKG);
+        }
         if ("wechat_miniprogram".equalsIgnoreCase(effectiveChannel)) {
             allowedPackages.add(WECHAT_PKG);
         }
 
-        if (!sleepQuiet(1400)) return;
+        if (!sleepQuiet(1000)) return;
         // Once launched app has settled, remove our own package from allowedPackages so switching back to CCA yields control
         allowedPackages.remove(service.getPackageName());
+
+        if (!waitWhileSystemDialogVisible()) return;
 
         JSONArray history = new JSONArray();
         int[] screenSize = service.getScreenSize();
         int screenW = screenSize[0];
         int screenH = screenSize[1];
+        int lastTapNx = -1000;
+        int lastTapNy = -1000;
 
         for (int step = 1; step <= maxSteps; step++) {
             if (cancelled.get() || !active.get()) return;
+            if (!waitWhileSystemDialogVisible()) return;
 
             String curPkg = service.getActiveAppPackage();
             if (step >= 2 && curPkg != null && !curPkg.isEmpty()
@@ -374,26 +535,32 @@ public class CcaPhoneAgentRunner {
                 return;
             }
 
-            // Hide floating pill briefly so it never obscures top search/nav bars
-            overlay.setVisible(false);
-            if (!sleepQuiet(50)) {
-                overlay.setVisible(true);
+            // Hide floating pill & shield briefly so screenshots are clean
+            overlay.setVisibleBlocking(false);
+            if (!sleepQuiet(20)) {
+                overlay.setVisibleBlocking(true);
                 return;
             }
-            String screenshotB64 = service.captureScreenshotBase64(432, 55);
-            JSONArray uiNodes = service.dumpUiNodes(screenW, screenH, 45);
-            overlay.setVisible(true);
+            String screenshotB64 = service.captureScreenshotBase64(360, 48);
+            JSONArray uiNodes = service.dumpUiNodes(screenW, screenH, 75);
+            overlay.setVisibleBlocking(true);
 
             if (cancelled.get() || !active.get()) return;
 
             JSONObject reqBody = new JSONObject();
             try {
                 reqBody.put("sessionId", sessionId);
+                reqBody.put("taskType", taskType);
                 reqBody.put("brand", brand);
                 reqBody.put("store", store);
                 reqBody.put("item", item);
                 reqBody.put("specs", specs);
+                reqBody.put("goal", goal);
+                reqBody.put("origin", origin);
+                reqBody.put("destination", destination);
+                reqBody.put("rideType", rideType);
                 reqBody.put("channel", effectiveChannel);
+                reqBody.put("platform", platform);
                 reqBody.put("miniProgramName", miniProgramName);
                 reqBody.put("packageName", curPkg != null ? curPkg : "");
                 reqBody.put("activityName", service.getCurrentClassName());
@@ -441,6 +608,13 @@ public class CcaPhoneAgentRunner {
                 finishHandoff(sessionId, "handoff_payment", statusText.isEmpty() ? "已到结算页，请亲自付款" : statusText, reason, brand, step, maxSteps, guardrail, true);
                 return;
             }
+            if ("handoff_confirm".equals(action)) {
+                String fallbackMsg = "ride_hail".equals(taskType)
+                    ? "已到叫车页，请亲自确认呼叫"
+                    : "已到关键确认页，请核对后亲自操作";
+                finishHandoff(sessionId, "handoff_confirm", statusText.isEmpty() ? fallbackMsg : statusText, reason, brand, step, maxSteps, guardrail, true);
+                return;
+            }
             if ("done".equals(action)) {
                 finishHandoff(sessionId, "done", statusText.isEmpty() ? "已完成操作" : statusText, reason, brand, step, maxSteps, false, true);
                 return;
@@ -450,19 +624,95 @@ public class CcaPhoneAgentRunner {
                 return;
             }
 
+            if ("batch".equals(action)) {
+                JSONArray batchActions = decision.optJSONArray("actions");
+                if (batchActions != null && batchActions.length() > 0) {
+                    boolean anyNearTop = false;
+                    for (int i = 0; i < batchActions.length(); i++) {
+                        JSONObject sub = batchActions.optJSONObject(i);
+                        if (sub == null) continue;
+                        String sa = sub.optString("action", "");
+                        if ("input".equals(sa) || sub.optInt("y", 500) < 280) {
+                            anyNearTop = true;
+                            break;
+                        }
+                    }
+                    String beforeFp = service.getUiFingerprint();
+                    overlay.setPassthroughBlocking(true, anyNearTop);
+                    try {
+                        int count = Math.min(3, batchActions.length());
+                        for (int i = 0; i < count; i++) {
+                            if (cancelled.get() || !active.get()) return;
+                            JSONObject sub = batchActions.optJSONObject(i);
+                            if (sub == null) continue;
+                            String sa = sub.optString("action", "");
+                            if ("tap".equals(sa)) {
+                                int nx = sub.optInt("x", 500);
+                                int ny = sub.optInt("y", 500);
+                                int px = Math.round((nx / 1000f) * screenW);
+                                int py = Math.round((ny / 1000f) * screenH);
+                                String conflict = service.findSensitiveConflictAtPoint(px, py, taskType);
+                                if (conflict != null) {
+                                    String hState = "ride_hail".equals(taskType) || "general".equals(taskType)
+                                        ? "handoff_confirm" : "handoff_payment";
+                                    String hMsg = "ride_hail".equals(taskType)
+                                        ? "已拦截呼叫按钮，请核对后亲自叫车"
+                                        : "已拦截敏感点击，请核对后亲自确认";
+                                    finishHandoff(sessionId, hState, hMsg, "native_batch_guardrail:" + conflict, brand, step, maxSteps, true, true);
+                                    return;
+                                }
+                                boolean ok = service.performTapPx(px, py);
+                                if (!ok) service.performAccessibilityClickAt(px, py);
+                                appendHistory(history, "tap", nx, ny, sub.optString("targetText", ""), statusText);
+                            } else if ("input".equals(sa)) {
+                                String text = sub.optString("text", "");
+                                boolean submit = sub.optBoolean("submit", false);
+                                float px = sub.has("x") ? (sub.optInt("x", 500) / 1000f) * screenW : -1f;
+                                float py = sub.has("y") ? (sub.optInt("y", 120) / 1000f) * screenH : -1f;
+                                service.performInputText(px, py, text, submit);
+                                appendHistory(history, "input", sub.optInt("x", -1), sub.optInt("y", -1), text, statusText);
+                            } else if ("swipe".equals(sa)) {
+                                int nx1 = sub.optInt("x", 500);
+                                int ny1 = sub.optInt("y", 720);
+                                int nx2 = sub.optInt("x2", 500);
+                                int ny2 = sub.optInt("y2", 260);
+                                service.performSwipePx((nx1 / 1000f) * screenW, (ny1 / 1000f) * screenH, (nx2 / 1000f) * screenW, (ny2 / 1000f) * screenH, sub.optLong("durationMs", 320));
+                                appendHistory(history, "swipe", nx1, ny1, "", statusText);
+                            } else if ("back".equals(sa)) {
+                                service.performBackAction();
+                                appendHistory(history, "back", -1, -1, "", statusText);
+                            } else if ("wait".equals(sa)) {
+                                if (!sleepQuiet(Math.max(120L, Math.min(800L, sub.optLong("waitMs", 250L))))) return;
+                            }
+                            if (i < count - 1 && !sleepQuiet(160)) return;
+                        }
+                    } finally {
+                        overlay.setPassthroughBlocking(false, anyNearTop);
+                    }
+                    lastTapNx = -1000;
+                    lastTapNy = -1000;
+                    if (!waitForUiSettle(beforeFp, 200, 900)) return;
+                    continue;
+                }
+            }
+
             if ("tap".equals(action)) {
                 int nx = decision.optInt("x", 500);
                 int ny = decision.optInt("y", 500);
                 int px = Math.round((nx / 1000f) * screenW);
                 int py = Math.round((ny / 1000f) * screenH);
 
-                // Native Stage-2 payment guardrail right before gesture injection
-                String conflict = service.findPaymentConflictAtPoint(px, py);
+                // Native Stage-2 task-aware guardrail right before gesture injection
+                String conflict = service.findSensitiveConflictAtPoint(px, py, taskType);
                 if (conflict != null) {
+                    String hState = "ride_hail".equals(taskType) ? "handoff_confirm" : "handoff_payment";
+                    String hMsg = "ride_hail".equals(taskType)
+                        ? "已拦截叫车确认，请核对后亲自呼叫"
+                        : "已拦截支付/确认点击，请核对后亲自操作";
                     finishHandoff(
                         sessionId,
-                        "handoff_payment",
-                        "已拦截支付点击，请核对后亲自付款",
+                        hState,
+                        hMsg,
                         "native_tap_guardrail:" + conflict,
                         brand,
                         step,
@@ -473,38 +723,72 @@ public class CcaPhoneAgentRunner {
                     return;
                 }
 
-                service.performTapPx(px, py);
+                String beforeFp = service.getUiFingerprint();
+                boolean nearTop = py < screenH * 0.28f;
+                boolean sameSpotRetry = Math.abs(nx - lastTapNx) <= 65 && Math.abs(ny - lastTapNy) <= 65;
+                overlay.setPassthroughBlocking(true, nearTop);
+                try {
+                    if (sameSpotRetry) {
+                        boolean ok = service.performAccessibilityClickAt(px, py);
+                        if (!ok) service.performTapPx(px, py);
+                    } else {
+                        boolean ok = service.performTapPx(px, py);
+                        if (!ok) service.performAccessibilityClickAt(px, py);
+                    }
+                } finally {
+                    overlay.setPassthroughBlocking(false, nearTop);
+                }
+                lastTapNx = nx;
+                lastTapNy = ny;
                 appendHistory(history, action, nx, ny, decision.optString("targetText", ""), statusText);
-                if (!sleepQuiet(650)) return;
+                if (!waitForUiSettle(beforeFp, 200, 900)) return;
             } else if ("swipe".equals(action)) {
                 int nx1 = decision.optInt("x", 500);
                 int ny1 = decision.optInt("y", 720);
                 int nx2 = decision.optInt("x2", 500);
                 int ny2 = decision.optInt("y2", 260);
-                long dur = decision.optLong("durationMs", 420);
-                service.performSwipePx(
-                    (nx1 / 1000f) * screenW,
-                    (ny1 / 1000f) * screenH,
-                    (nx2 / 1000f) * screenW,
-                    (ny2 / 1000f) * screenH,
-                    dur
-                );
+                long dur = decision.optLong("durationMs", 340);
+                String beforeFp = service.getUiFingerprint();
+                boolean nearTop = ny1 < 280 || ny2 < 280;
+                overlay.setPassthroughBlocking(true, nearTop);
+                try {
+                    service.performSwipePx(
+                        (nx1 / 1000f) * screenW,
+                        (ny1 / 1000f) * screenH,
+                        (nx2 / 1000f) * screenW,
+                        (ny2 / 1000f) * screenH,
+                        dur
+                    );
+                } finally {
+                    overlay.setPassthroughBlocking(false, nearTop);
+                }
+                lastTapNx = -1000;
+                lastTapNy = -1000;
                 appendHistory(history, action, nx1, ny1, "", statusText);
-                if (!sleepQuiet(550)) return;
+                if (!waitForUiSettle(beforeFp, 220, 600)) return;
             } else if ("input".equals(action)) {
                 String text = decision.optString("text", "");
                 boolean submit = decision.optBoolean("submit", false);
                 float px = decision.has("x") ? (decision.optInt("x", 500) / 1000f) * screenW : -1f;
                 float py = decision.has("y") ? (decision.optInt("y", 120) / 1000f) * screenH : -1f;
-                service.performInputText(px, py, text, submit);
+                String beforeFp = service.getUiFingerprint();
+                overlay.setPassthroughBlocking(true, true);
+                try {
+                    service.performInputText(px, py, text, submit);
+                } finally {
+                    overlay.setPassthroughBlocking(false, true);
+                }
+                lastTapNx = -1000;
+                lastTapNy = -1000;
                 appendHistory(history, action, decision.optInt("x", -1), decision.optInt("y", -1), text, statusText);
-                if (!sleepQuiet(650)) return;
+                if (!waitForUiSettle(beforeFp, submit ? 350 : 220, submit ? 1200 : 600)) return;
             } else if ("back".equals(action)) {
+                String beforeFp = service.getUiFingerprint();
                 service.performBackAction();
                 appendHistory(history, action, -1, -1, "", statusText);
-                if (!sleepQuiet(550)) return;
+                if (!waitForUiSettle(beforeFp, 220, 700)) return;
             } else {
-                long waitMs = Math.max(500L, Math.min(3000L, decision.optLong("waitMs", 1200L)));
+                long waitMs = Math.max(300L, Math.min(1200L, decision.optLong("waitMs", 600L)));
                 appendHistory(history, "wait", -1, -1, "", statusText);
                 if (!sleepQuiet(waitMs)) return;
             }
@@ -523,6 +807,35 @@ public class CcaPhoneAgentRunner {
                 false
             );
         }
+    }
+
+    private boolean waitForUiSettle(String beforeFp, long minWaitMs, long maxWaitMs) {
+        if (!sleepQuiet(minWaitMs)) return false;
+        long deadline = System.currentTimeMillis() + Math.max(0L, maxWaitMs - minWaitMs);
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled.get() || !active.get()) return false;
+            String curFp = service.getUiFingerprint();
+            if (!curFp.isEmpty() && !curFp.equals(beforeFp) && !service.isScreenLoading()) {
+                return sleepQuiet(90);
+            }
+            if (!sleepQuiet(90)) return false;
+        }
+        return !cancelled.get() && active.get();
+    }
+
+    private boolean waitWhileSystemDialogVisible() {
+        for (int i = 0; i < 60; i++) {
+            if (cancelled.get() || !active.get()) return false;
+            String activePkg = service.getActiveAppPackage();
+            if (!service.isSystemJumpOrPermissionDialog(activePkg)) {
+                overlay.setShieldEnabled(true);
+                return true;
+            }
+            overlay.setShieldEnabled(false);
+            overlay.updateStatus("请点弹窗「始终允许」打开应用");
+            if (!sleepQuiet(400)) return false;
+        }
+        return !cancelled.get() && active.get();
     }
 
     private void finishHandoff(

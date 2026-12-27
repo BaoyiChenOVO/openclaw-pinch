@@ -94,6 +94,29 @@ export type CcaAction =
       category?: ProactiveCategory;
     }
   | {
+      type: 'plan_add';
+      title: string;
+      timeframe?: string;
+      note?: string;
+      priority?: 'normal' | 'high';
+    }
+  | {
+      type: 'plan_complete';
+      title: string;
+      id?: string;
+    }
+  | {
+      type: 'pickup_add';
+      kind?: 'parcel' | 'locker' | 'food' | 'shipment';
+      trackingNo?: string;
+      pickupCode?: string;
+      carrierName?: string;
+      station?: string;
+      deadline?: string;
+      label?: string;
+      note?: string;
+    }
+  | {
       type: 'open_vm';
       url?: string;
       title?: string;
@@ -114,14 +137,18 @@ export type CcaAction =
   | {
       type: 'ride_hail';
       provider?: 'didi' | 'amap';
+      platform?: PhoneOrderPlatform;
+      mode?: 'agent' | 'deeplink';
       destination: string;
       origin?: string;
+      rideType?: string;
       dlat?: number;
       dlon?: number;
       slat?: number;
       slon?: number;
       label?: string;
       detail?: string;
+      maxSteps?: number;
     }
   | {
       type: 'media_control';
@@ -136,25 +163,70 @@ export type CcaAction =
       store?: string;
       item: string;
       specs?: string;
-      channel?: 'auto' | 'app' | 'delivery' | 'wechat_miniprogram';
+      channel?: 'auto' | 'app' | 'delivery' | 'taobao_flash' | 'wechat_miniprogram';
+      platform?: PhoneOrderPlatform;
       miniProgramName?: string;
       appPackage?: string;
       deepLinkUrl?: string;
       label?: string;
       detail?: string;
       maxSteps?: number;
+    }
+  | {
+      type: 'phone_task';
+      goal: string;
+      appName?: string;
+      platform?: PhoneOrderPlatform;
+      appPackage?: string;
+      deepLinkUrl?: string;
+      miniProgramName?: string;
+      label?: string;
+      detail?: string;
+      maxSteps?: number;
     };
+
+export type PhoneTaskType = 'food_order' | 'ride_hail' | 'general';
+
+export type PhoneOrderPlatform =
+  | 'auto'
+  | 'meituan'
+  | 'meituan_waimai'
+  | 'taobao_flash'
+  | 'eleme'
+  | 'brand_app'
+  | 'wechat_miniprogram'
+  | 'didi'
+  | 'amap_taxi'
+  | 'amap'
+  | 'meituan_taxi'
+  | 't3'
+  | 'caocao'
+  | 'wechat_didi'
+  | 'jd'
+  | 'taobao'
+  | 'ctrip'
+  | '12306'
+  | 'dianping'
+  | 'fliggy';
 
 export interface StartPhoneAgentOptions {
   hubUrl: string;
   token: string;
   modelOverride?: string;
   sessionId?: string;
+  taskType?: PhoneTaskType;
   brand: string;
   store?: string;
   item: string;
   specs?: string;
-  channel?: 'auto' | 'app' | 'delivery' | 'wechat_miniprogram';
+  goal?: string;
+  origin?: string;
+  destination?: string;
+  rideType?: string;
+  dlat?: number;
+  dlon?: number;
+  channel?: 'auto' | 'app' | 'delivery' | 'taobao_flash' | 'wechat_miniprogram';
+  platform?: PhoneOrderPlatform;
   miniProgramName?: string;
   appPackage?: string;
   deepLinkUrl?: string;
@@ -195,6 +267,7 @@ export interface ShipmentItem {
   trackingNo: string;
   carrierCode: string;
   carrierName: string;
+  kind?: 'parcel' | 'locker' | 'food' | 'shipment';
   label?: string;
   status: 'shipped' | 'in_transit' | 'out_for_delivery' | 'arrived' | 'signed' | 'exception' | string;
   statusLabel: string;
@@ -347,6 +420,19 @@ export interface ProactiveReminder {
   status: 'active' | 'done';
   createdAt: number;
   updatedAt: number;
+}
+
+export interface PlanItem {
+  id: string;
+  title: string;
+  timeframe?: string;
+  note?: string;
+  priority?: 'normal' | 'high';
+  status: 'active' | 'done';
+  source: 'chat' | 'manual';
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
 }
 
 export interface ResolvedLinkPreview {
@@ -642,6 +728,31 @@ export interface CloudConnectorItem {
   account?: string;
   note?: string;
   config?: Record<string, string>;
+}
+
+export interface McpTestResult {
+  ok: boolean;
+  message: string;
+  serverName?: string;
+  toolCount?: number;
+  tools?: string[];
+}
+
+export interface McpConnectorGuide {
+  id: string;
+  badgeLabel: string;
+  portalUrl: string;
+  portalLabel: string;
+  steps: string[];
+  examplePrompts: string[];
+  keyField?: string;
+  keyLabel?: string;
+  keyPlaceholder?: string;
+  zeroKey?: boolean;
+  supportsAmapReuse?: boolean;
+  defaultUrl?: string;
+  defaultEnableAccess?: 'approve' | 'auto';
+  extraNote?: string;
 }
 
 export interface PermissionsStatus {

@@ -157,7 +157,7 @@
             </intent-filter>
 
             <!-- Module 3: System Share Sheet (ACTION_SEND text/plain) -->
-            <intent-filter android:label="发送到 CCA">
+            <intent-filter android:label="发送到小钳子">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -201,7 +201,7 @@
         <!-- Module 2: Notification Listener Service -->
         <service
             android:name=".CcaNotificationListenerService"
-            android:label="CCA 通知联动"
+            android:label="小钳子通知联动"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -212,7 +212,7 @@
         <!-- Phone Agent: Accessibility GUI Order Service -->
         <service
             android:name=".CcaAccessibilityService"
-            android:label="CCA 代操作助手"
+            android:label="小钳子代操作助手"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

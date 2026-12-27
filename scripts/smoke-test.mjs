@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,7 +49,18 @@ async function main() {
 
   await fs.writeFile(
     ocConfigPath,
-    JSON.stringify({ gateway: { auth: { token: TEST_TOKEN } } }, null, 2),
+    JSON.stringify(
+      {
+        gateway: { auth: { token: TEST_TOKEN } },
+        mcp: {
+          servers: {
+            'user-custom': { url: 'https://example.com/mcp', transport: 'streamable-http' },
+          },
+        },
+      },
+      null,
+      2,
+    ),
     'utf8',
   );
 
@@ -59,6 +71,7 @@ async function main() {
       CCA_ROOT: ccaRoot,
       CCA_APK_DIR: path.join(tmpDir, 'apk'),
       CCA_PROACTIVE_INTERVAL_MS: '3600000',
+      CCA_SKIP_OPENCLAW_RELOAD: '1',
       OPENCLAW_WORKSPACE: path.join(tmpDir, 'workspace'),
       OPENCLAW_CONFIG: ocConfigPath,
       OPENCLAW_URL: 'http://127.0.0.1:19999',
@@ -157,6 +170,89 @@ async function main() {
     const remList = await req('GET', '/api/reminders');
     assert.equal(remList.status, 200);
     assert.ok(remList.json.reminders.some((r) => r.title === 'Smoke reminder'));
+
+    // 4b. Plans CRUD, dedup, toggle, complete-by-title, delete
+    const planCreate = await req('POST', '/api/plans', {
+      title: '整理报销发票',
+      timeframe: '本周',
+      note: '先汇总电子发票',
+      source: 'chat',
+    });
+    assert.equal(planCreate.status, 200);
+    assert.equal(planCreate.json.created, true);
+    const planId = planCreate.json.item.id;
+
+    const planDup = await req('POST', '/api/plans', {
+      title: '  整理报销发票  ',
+      timeframe: '这周五前',
+      source: 'chat',
+    });
+    assert.equal(planDup.status, 200);
+    assert.equal(planDup.json.created, false, 'duplicate active plan title must dedup');
+    assert.equal(planDup.json.item.id, planId);
+    assert.equal(planDup.json.item.timeframe, '这周五前');
+
+    const plansList = await req('GET', '/api/plans');
+    assert.equal(plansList.status, 200);
+    assert.equal(plansList.json.plans.filter((p) => p.title === '整理报销发票').length, 1);
+
+    const planDone = await req('POST', `/api/plans/${planId}/toggle`, { status: 'done' });
+    assert.equal(planDone.status, 200);
+    assert.equal(planDone.json.item.status, 'done');
+
+    const planReopen = await req('POST', `/api/plans/${planId}/toggle`, { status: 'active' });
+    assert.equal(planReopen.status, 200);
+    assert.equal(planReopen.json.item.status, 'active');
+
+    const planCompleteTitle = await req('POST', '/api/plans/complete', { title: '报销发票' });
+    assert.equal(planCompleteTitle.status, 200);
+    assert.equal(planCompleteTitle.json.matched, true);
+    assert.equal(planCompleteTitle.json.item.status, 'done');
+
+    const planDel = await req('DELETE', `/api/plans/${planId}`);
+    assert.equal(planDel.status, 200);
+
+    // 4c. Express/Pickup chat-add, collect, and re-add reset
+    const pkAdd = await req('POST', '/api/express/add', {
+      pickupCode: '6759',
+      carrierName: '驿小哥',
+      station: '东二门',
+      deadline: '20:30前',
+      source: 'chat',
+    });
+    assert.equal(pkAdd.status, 200);
+    assert.equal(pkAdd.json.item.trackingNo, 'PICKUP-6759');
+    assert.equal(pkAdd.json.item.status, 'arrived');
+
+    const manualAdd = await req('POST', '/api/express/add', {
+      label: '新键盘',
+      carrierName: '顺丰',
+      source: 'chat',
+    });
+    assert.equal(manualAdd.status, 200);
+    assert.ok(manualAdd.json.item.trackingNo.startsWith('MANUAL-'));
+    assert.equal(manualAdd.json.item.status, 'in_transit');
+
+    const collectManual = await req('POST', '/api/express/collect', {
+      eventId: manualAdd.json.item.id,
+    });
+    assert.equal(collectManual.status, 200);
+    assert.equal(collectManual.json.clearedShipments, 1);
+
+    const collectPk = await req('POST', '/api/express/collect', {
+      code: '6759',
+    });
+    assert.equal(collectPk.status, 200);
+    assert.equal(collectPk.json.clearedShipments, 1);
+
+    const pkReadd = await req('POST', '/api/express/add', {
+      pickupCode: '6759',
+      carrierName: '驿小哥',
+      station: '东二门',
+      source: 'chat',
+    });
+    assert.equal(pkReadd.status, 200);
+    assert.equal(pkReadd.json.item.status, 'arrived', 're-adding a collected pickup code must reset status to arrived');
 
     // 5. Inbox & phone events (including OTP filtering)
     const inboxCreate = await req('POST', '/api/inbox', {
@@ -371,6 +467,202 @@ async function main() {
     assert.equal(paSessions.status, 200);
     assert.ok(paSessions.json.sessions.some((s) => s.sessionId === 'smoke-pa-1'));
     assert.ok(paSessions.json.sessions.some((s) => s.sessionId === 'smoke-pa-2'));
+
+    // 12. Personal BYOK MCP Connectors: categories, OpenClaw sync & live probe
+    const mcpConnList = await req('GET', '/api/connectors');
+    assert.equal(mcpConnList.status, 200);
+    const allItems = mcpConnList.json.items;
+    const expectedIds = [
+      ['amap-ride', '出行打车'],
+      ['didi-ride', '出行打车'],
+      ['amap', '出行打车'],
+      ['luckin-mcp', '餐饮点单'],
+      ['mcd-mcp', '餐饮点单'],
+      ['train-12306', '差旅票务'],
+      ['variflight-mcp', '差旅票务'],
+      ['fliggy-travel', '差旅票务'],
+      ['express-track', '生活服务'],
+    ];
+    for (const [id, cat] of expectedIds) {
+      const found = allItems.find((c) => c.id === id);
+      assert.ok(found, `missing connector ${id}`);
+      assert.equal(found.category, cat, `connector ${id} category must be ${cat}, got ${found.category}`);
+    }
+
+    // Mock Streamable HTTP MCP server (supports JSON + SSE + auth checks)
+    const mockMcp = http.createServer(async (mreq, mres) => {
+      const u = new URL(mreq.url || '/', 'http://127.0.0.1');
+      if (u.pathname === '/missing-key') {
+        mres.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        mres.end('Missing KEY parameter');
+        return;
+      }
+
+      const qKey = u.searchParams.get('key') || '';
+      const auth = String(mreq.headers.authorization || '');
+      const xKey = String(mreq.headers['x-api-key'] || '');
+      const authorized =
+        (u.pathname === '/amap' && qKey === 'amap-shared-key') ||
+        (u.pathname === '/vf' && xKey === 'vf-key') ||
+        (u.pathname === '/sse-mcd' && auth === 'Bearer mcd-tok') ||
+        (u.pathname === '/luckin' && auth === 'Bearer luckin-tok');
+
+      if (!authorized) {
+        mres.writeHead(401, { 'Content-Type': 'application/json' });
+        mres.end(JSON.stringify({ code: 401, message: 'Unauthorized' }));
+        return;
+      }
+
+      const chunks = [];
+      for await (const c of mreq) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+
+      if (body.method === 'notifications/initialized') {
+        mres.writeHead(202);
+        mres.end();
+        return;
+      }
+
+      const payload =
+        body.method === 'initialize'
+          ? {
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                protocolVersion: '2025-03-26',
+                serverInfo: { name: `mock-${u.pathname.slice(1)}`, version: '1.0.0' },
+              },
+            }
+          : {
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                tools: [
+                  { name: 'tool_alpha', description: 'alpha' },
+                  { name: 'tool_beta', description: 'beta' },
+                ],
+              },
+            };
+
+      if (u.pathname === '/sse-mcd') {
+        mres.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Mcp-Session-Id': 'sess-mcd-1',
+        });
+        mres.end(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
+        return;
+      }
+
+      mres.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Mcp-Session-Id': 'sess-json-1',
+      });
+      mres.end(JSON.stringify(payload));
+    });
+
+    await new Promise((resolve) => mockMcp.listen(0, '127.0.0.1', resolve));
+    const mockAddr = mockMcp.address();
+    const mockBase = `http://127.0.0.1:${mockAddr.port}`;
+
+    try {
+      // VariFlight X-API-Key test
+      const vfOk = await req('POST', '/api/mcp/test', {
+        connectorId: 'variflight-mcp',
+        config: { apiKey: 'vf-key', customUrl: `${mockBase}/vf` },
+      });
+      assert.equal(vfOk.status, 200);
+      assert.equal(vfOk.json.ok, true, `variflight test should succeed: ${JSON.stringify(vfOk.json)}`);
+      assert.equal(vfOk.json.toolCount, 2);
+
+      // McDonald's SSE + auto-strip "Bearer " prefix
+      const mcdOk = await req('POST', '/api/mcp/test', {
+        connectorId: 'mcd-mcp',
+        config: { token: 'Bearer mcd-tok', customUrl: `${mockBase}/sse-mcd` },
+      });
+      assert.equal(mcdOk.status, 200);
+      assert.equal(mcdOk.json.ok, true, `mcd SSE test should succeed: ${JSON.stringify(mcdOk.json)}`);
+      assert.equal(mcdOk.json.toolCount, 2);
+
+      // Invalid token returns ok:false with friendly Chinese message
+      const lkBad = await req('POST', '/api/mcp/test', {
+        connectorId: 'luckin-mcp',
+        config: { token: 'bad-tok', customUrl: `${mockBase}/luckin` },
+      });
+      assert.equal(lkBad.status, 200);
+      assert.equal(lkBad.json.ok, false);
+      assert.ok(lkBad.json.message.includes('Token 无效'), `unexpected message: ${lkBad.json.message}`);
+
+      // Plain-text HTTP 200 error body from DiDi-like endpoint
+      const didiBad = await req('POST', '/api/mcp/test', {
+        connectorId: 'didi-ride',
+        config: { apiKey: 'anything', customUrl: `${mockBase}/missing-key` },
+      });
+      assert.equal(didiBad.status, 200);
+      assert.equal(didiBad.json.ok, false);
+      assert.ok(didiBad.json.message.includes('滴滴'), `unexpected message: ${didiBad.json.message}`);
+
+      // Sync all 8 connectors + Amap key reuse
+      const updatedItems = allItems.map((it) => {
+        if (it.id === 'amap') return { ...it, access: 'auto', config: { ...it.config, apiKey: 'amap-shared-key' } };
+        if (it.id === 'amap-ride') return { ...it, access: 'approve', config: { apiKey: '', reuseAmapKey: 'true', customUrl: '' } };
+        if (it.id === 'didi-ride') return { ...it, access: 'approve', config: { apiKey: 'didi-key', customUrl: '' } };
+        if (it.id === 'luckin-mcp') return { ...it, access: 'approve', config: { token: 'Bearer luckin-tok', customUrl: '' } };
+        if (it.id === 'mcd-mcp') return { ...it, access: 'approve', config: { token: 'mcd-tok', customUrl: '' } };
+        if (it.id === 'variflight-mcp') return { ...it, access: 'auto', config: { apiKey: 'vf-key', customUrl: '' } };
+        if (it.id === 'fliggy-travel') return { ...it, access: 'auto', config: { apiKey: 'fliggy-key', customUrl: '' } };
+        if (it.id === 'train-12306') return { ...it, access: 'auto', config: { customUrl: '' } };
+        if (it.id === 'express-track') return { ...it, access: 'auto', config: { ...it.config, key: 'kd-key', mcpEnabled: 'true' } };
+        return it;
+      });
+
+      const putRes = await req('PUT', '/api/connectors', { items: updatedItems });
+      assert.equal(putRes.status, 200);
+      assert.equal(putRes.json.mcpSync?.ok, true);
+      assert.equal(putRes.json.mcpSync?.changed, true);
+
+      // Verify amap-ride key reuse probe against mock server
+      const amapReuseOk = await req('POST', '/api/mcp/test', {
+        connectorId: 'amap-ride',
+        config: { apiKey: '', reuseAmapKey: 'true', customUrl: `${mockBase}/amap` },
+      });
+      assert.equal(amapReuseOk.json.ok, true, `amap reuse test failed: ${JSON.stringify(amapReuseOk.json)}`);
+
+      // Inspect temp openclaw.json
+      const ocAfter = JSON.parse(await fs.readFile(ocConfigPath, 'utf8'));
+      const srv = ocAfter.mcp?.servers || {};
+      assert.ok(srv['user-custom'], 'user-custom MCP server must be preserved');
+      assert.equal(srv['cca-amap-ride']?.url, 'https://mcp.amap.com/rest/amap_car/dev/mcp?key=amap-shared-key');
+      assert.equal(srv['cca-amap-ride']?.transport, 'streamable-http');
+      assert.equal(srv['cca-didi-ride']?.url, 'https://mcp.didichuxing.com/mcp-servers?key=didi-key');
+      assert.equal(srv['cca-luckin']?.headers?.Authorization, 'Bearer luckin-tok');
+      assert.equal(srv['cca-mcd']?.headers?.Authorization, 'Bearer mcd-tok');
+      assert.equal(srv['cca-variflight']?.headers?.['X-API-Key'], 'vf-key');
+      assert.equal(srv['cca-fliggy']?.headers?.Authorization, 'Bearer fliggy-key');
+      assert.deepEqual(srv['cca-12306'], { command: 'npx', args: ['-y', '12306-mcp'] });
+      assert.equal(srv['cca-kuaidi100']?.url, 'https://api.kuaidi100.com/mcp/streamable?key=kd-key');
+
+      // Status endpoint reflects 8 active entries
+      const mcpStatus = await req('GET', '/api/mcp/status');
+      assert.equal(mcpStatus.status, 200);
+      assert.equal(mcpStatus.json.active.length, 8);
+
+      // Disable didi-ride & express-track MCP toggle
+      const prunedItems = updatedItems.map((it) => {
+        if (it.id === 'didi-ride') return { ...it, access: 'off' };
+        if (it.id === 'express-track') return { ...it, config: { ...it.config, mcpEnabled: 'false' } };
+        return it;
+      });
+      const putRes2 = await req('PUT', '/api/connectors', { items: prunedItems });
+      assert.equal(putRes2.status, 200);
+      const ocAfter2 = JSON.parse(await fs.readFile(ocConfigPath, 'utf8'));
+      const srv2 = ocAfter2.mcp?.servers || {};
+      assert.ok(srv2['user-custom'], 'user-custom must remain preserved');
+      assert.equal(srv2['cca-didi-ride'], undefined, 'disabled didi-ride must be removed');
+      assert.equal(srv2['cca-kuaidi100'], undefined, 'disabled express-track MCP must be removed');
+      assert.ok(srv2['cca-amap-ride'], 'other MCP servers must remain');
+    } finally {
+      await new Promise((resolve) => mockMcp.close(resolve));
+    }
 
     console.log('ALL_SMOKE_TESTS_PASSED');
   } catch (err) {

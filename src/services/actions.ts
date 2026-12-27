@@ -1,6 +1,6 @@
 import { ccaBridge } from '../bridge/ccaBridge';
 import type { CapturedEvent, CcaAction, CcaSettings } from '../types/cca';
-import { createReminder } from './hub';
+import { addShipment, completePlanByTitle, createPlan, createReminder } from './hub';
 
 export function isWeChatEvent(
   ev?: Pick<CapturedEvent, 'app' | 'packageName' | 'noLlm'> | null
@@ -135,6 +135,35 @@ export function describeCcaAction(action: CcaAction): {
         buttonLabel: '记下提醒',
       };
     }
+    case 'plan_add':
+      return {
+        title: action.title,
+        detail: [action.timeframe, action.note].filter(Boolean).join(' · '),
+        buttonLabel: '加入计划',
+      };
+    case 'plan_complete':
+      return {
+        title: action.title,
+        detail: '标记已完成',
+        buttonLabel: '完成计划',
+      };
+    case 'pickup_add': {
+      const codeTitle = action.pickupCode
+        ? `${action.kind === 'food' ? '取餐码' : '取件码'} ${action.pickupCode}`
+        : (action.label || action.carrierName || action.trackingNo || '快递记录');
+      const detail = [
+        action.carrierName,
+        action.station,
+        action.deadline,
+        action.pickupCode ? action.label : action.trackingNo,
+        action.note,
+      ].filter(Boolean).join(' · ');
+      return {
+        title: codeTitle,
+        detail,
+        buttonLabel: '加入快递',
+      };
+    }
     case 'open_vm':
       return {
         title: action.title || '前往云端浏览器',
@@ -184,6 +213,13 @@ export function describeCcaAction(action: CcaAction): {
         title: action.label || `代点单 · ${action.brand}`,
         detail: action.detail || `${summary || action.item} · 结算页交由你付款`,
         buttonLabel: '开始代点单',
+      };
+    }
+    case 'phone_task': {
+      return {
+        title: action.label || `AI 代操作 · ${action.appName || '目标应用'}`,
+        detail: action.detail || `${action.goal} · 确认/付款前交回给你`,
+        buttonLabel: '开始代操作',
       };
     }
   }
@@ -294,6 +330,49 @@ export async function executeCcaAction(
       }
       return `已记下「${action.title}」，临近前会提醒你`;
     }
+    case 'plan_add': {
+      const title = (action.title || '').trim();
+      if (!title) throw new Error('计划标题不能为空');
+      if (settings) {
+        await createPlan(settings, {
+          title,
+          timeframe: action.timeframe,
+          note: action.note,
+          priority: action.priority,
+          source: 'chat',
+        });
+      }
+      return `已加入近期计划：「${title}」`;
+    }
+    case 'plan_complete': {
+      const title = (action.title || '').trim();
+      if (settings) {
+        await completePlanByTitle(settings, {
+          id: action.id,
+          title,
+        });
+      }
+      return `已完成近期计划：「${title || '计划'}」`;
+    }
+    case 'pickup_add': {
+      if (settings) {
+        await addShipment(settings, {
+          trackingNo: action.trackingNo,
+          pickupCode: action.pickupCode,
+          carrierName: action.carrierName,
+          station: action.station,
+          deadline: action.deadline,
+          label: action.label,
+          kind: action.kind,
+          note: action.note,
+          source: 'chat',
+        });
+      }
+      if (action.pickupCode) {
+        return `已添加${action.kind === 'food' ? '取餐码' : '取件码'} ${action.pickupCode}`;
+      }
+      return `已添加快递：${action.label || action.carrierName || action.trackingNo}`;
+    }
     case 'open_vm':
       return action.url ? '正在云端浏览器打开…' : '请在实时画面中打开';
     case 'amap_route': {
@@ -323,17 +402,64 @@ export async function executeCcaAction(
       const hasDest = typeof action.dlat === 'number' && typeof action.dlon === 'number'
         && Number.isFinite(action.dlat) && Number.isFinite(action.dlon);
       const dname = encodeURIComponent(action.destination || '目的地');
-      const url = action.provider === 'amap'
+      const useAgent = action.mode === 'agent';
+
+      if (useAgent) {
+        const status = await ccaBridge.isAccessibilityEnabled();
+        if (!status.running) {
+          await ccaBridge.openAccessibilitySettings().catch(() => {});
+          if (!status.enabled) {
+            throw new Error('请先开启「CCA 代操作助手」无障碍服务');
+          }
+          throw new Error('无障碍服务未就绪，请在系统设置中重新开关「CCA 代操作助手」');
+        }
+        const platform = action.platform || (action.provider === 'amap' ? 'amap_taxi' : 'didi');
+        const rideLabels: Record<string, string> = {
+          didi: '滴滴出行',
+          amap_taxi: '高德打车',
+          meituan_taxi: '美团打车',
+          t3: 'T3出行',
+          caocao: '曹操出行',
+          wechat_didi: '微信滴滴',
+        };
+        const label = rideLabels[platform] || '打车软件';
+        const res = await ccaBridge.startPhoneAgent({
+          hubUrl: (settings?.hubUrl || '').trim(),
+          token: (settings?.token || '').trim(),
+          modelOverride: settings?.selectedModel?.trim() || undefined,
+          taskType: 'ride_hail',
+          brand: label,
+          item: action.destination,
+          destination: action.destination,
+          origin: action.origin,
+          rideType: action.rideType,
+          dlat: action.dlat,
+          dlon: action.dlon,
+          platform,
+          miniProgramName: platform === 'wechat_didi' ? '滴滴出行' : undefined,
+          maxSteps: action.maxSteps,
+        });
+        if (!res.ok) {
+          if (res.needsAccessibility) {
+            await ccaBridge.openAccessibilitySettings().catch(() => {});
+          }
+          throw new Error(res.message || '无法启动 AI 代叫车');
+        }
+        return `已开始用「${label}」代填目的地，停在呼叫页交由你确认`;
+      }
+
+      const isAmap = action.platform === 'amap_taxi' || action.provider === 'amap';
+      const url = isAmap
         ? hasDest
           ? `androidamap://openFeature?featureName=Taxi&sourceApplication=CCA&dlat=${action.dlat}&dlon=${action.dlon}&dname=${dname}&dev=0`
           : `androidamap://openFeature?featureName=Taxi&sourceApplication=CCA&dname=${dname}`
         : 'diditaxi://';
-      const fallbackUrl = action.provider === 'amap'
+      const fallbackUrl = isAmap
         ? `https://uri.amap.com/navigation?to=${hasDest ? `${action.dlon},${action.dlat},` : ''}${dname}&mode=car&src=CCA&callnative=1`
         : 'https://common.diditaxi.com.cn/general/webEntry';
       const res = await ccaBridge.openDeepLink({ url, fallbackUrl });
       if (!res.opened) throw new Error('未找到打车应用或网页版');
-      return res.usedFallback ? '已打开网页版打车' : `已拉起${action.provider === 'amap' ? '高德打车' : '滴滴'}`;
+      return res.usedFallback ? '已打开网页版打车' : `已拉起${isAmap ? '高德打车' : '滴滴'}`;
     }
     case 'media_control': {
       if (action.action === 'open_netease') {
@@ -368,6 +494,7 @@ export async function executeCcaAction(
         item: action.item,
         specs: action.specs,
         channel: action.channel || 'auto',
+        platform: action.platform,
         miniProgramName: action.miniProgramName || action.brand,
         appPackage: action.appPackage,
         deepLinkUrl: action.deepLinkUrl,
@@ -379,7 +506,49 @@ export async function executeCcaAction(
         }
         throw new Error(res.message || '无法启动代点单');
       }
-      return `已开始代点「${action.brand}」，到达结算页会停下交由你付款`;
+      const platformLabels: Record<string, string> = {
+        meituan: '美团',
+        meituan_waimai: '美团外卖',
+        taobao_flash: '淘宝闪购',
+        eleme: '饿了么',
+        brand_app: '品牌App',
+        wechat_miniprogram: '微信小程序',
+      };
+      const viaLabel = action.platform && platformLabels[action.platform]
+        ? `（${platformLabels[action.platform]}）`
+        : '';
+      return `已开始代点「${action.brand}」${viaLabel}，防误触已开启，点顶部「我要接管」可随时手动操作`;
+    }
+    case 'phone_task': {
+      const status = await ccaBridge.isAccessibilityEnabled();
+      if (!status.running) {
+        await ccaBridge.openAccessibilitySettings().catch(() => {});
+        if (!status.enabled) {
+          throw new Error('请先开启「CCA 代操作助手」无障碍服务');
+        }
+        throw new Error('无障碍服务未就绪，请在系统设置中重新开关「CCA 代操作助手」');
+      }
+      const res = await ccaBridge.startPhoneAgent({
+        hubUrl: (settings?.hubUrl || '').trim(),
+        token: (settings?.token || '').trim(),
+        modelOverride: settings?.selectedModel?.trim() || undefined,
+        taskType: 'general',
+        brand: action.appName || '目标应用',
+        item: action.goal,
+        goal: action.goal,
+        platform: action.platform,
+        appPackage: action.appPackage,
+        deepLinkUrl: action.deepLinkUrl,
+        miniProgramName: action.miniProgramName,
+        maxSteps: action.maxSteps,
+      });
+      if (!res.ok) {
+        if (res.needsAccessibility) {
+          await ccaBridge.openAccessibilitySettings().catch(() => {});
+        }
+        throw new Error(res.message || '无法启动 AI 代操作');
+      }
+      return `已开始代操作「${action.appName || action.goal}」，关键确认/付款前会交回给你`;
     }
   }
 }

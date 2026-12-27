@@ -32,6 +32,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -62,9 +64,35 @@ public class CcaAccessibilityService extends AccessibilityService {
         Pattern.CASE_INSENSITIVE
     );
 
+    private static final Pattern RIDE_CONFIRM_PATTERN = Pattern.compile(
+        "立即呼叫|确认呼叫|呼叫快车|呼叫特惠|呼叫专车|呼叫出租车|立即打车|确认打车|一键叫车|马上用车|确认叫车|呼叫网约车",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern GENERAL_SENSITIVE_PATTERN = Pattern.compile(
+        "立即购买|确认预订|立即预订|确认下单|确认发送|确认删除|注销账号",
+        Pattern.CASE_INSENSITIVE
+    );
+
     private static final Pattern CHECKOUT_CONTEXT_PATTERN = Pattern.compile(
         "请输入支付密码|验证指纹支付|面容支付|确认付款金额|支付密码",
         Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Set<String> SYSTEM_JUMP_DIALOG_PACKAGES = new HashSet<>(Arrays.asList(
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.miui.securitycenter",
+        "com.lbe.security.miui",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.huawei.systemmanager",
+        "com.vivo.permissionmanager",
+        "android"
+    ));
+
+    private static final Pattern JUMP_DIALOG_TEXT_PATTERN = Pattern.compile(
+        "仅本次允许|始终允许|允许打开|想要打开|是否允许.*打开"
     );
 
     private final ExecutorService screenshotExecutor = Executors.newSingleThreadExecutor();
@@ -407,16 +435,23 @@ public class CcaAccessibilityService extends AccessibilityService {
      * inspect all visible UI nodes at that point and their clickable ancestor containers.
      */
     public String findPaymentConflictAtPoint(int px, int py) {
+        return findSensitiveConflictAtPoint(px, py, "food_order");
+    }
+
+    public String findSensitiveConflictAtPoint(int px, int py, String taskType) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return null;
         try {
-            return scanPaymentConflict(root, px, py, 12, 0);
+            Pattern extra = "ride_hail".equals(taskType)
+                ? RIDE_CONFIRM_PATTERN
+                : ("general".equals(taskType) ? GENERAL_SENSITIVE_PATTERN : null);
+            return scanSensitiveConflict(root, px, py, 12, 0, extra);
         } finally {
             recycleNodeCompat(root);
         }
     }
 
-    private String scanPaymentConflict(AccessibilityNodeInfo node, int px, int py, int tol, int depth) {
+    private String scanSensitiveConflict(AccessibilityNodeInfo node, int px, int py, int tol, int depth, Pattern extra) {
         if (node == null || depth > 18) return null;
         Rect rect = new Rect();
         node.getBoundsInScreen(rect);
@@ -425,11 +460,12 @@ public class CcaAccessibilityService extends AccessibilityService {
             && px >= rect.left - tol && px <= rect.right + tol
             && py >= rect.top - tol && py <= rect.bottom + tol) {
             String label = nodeLabel(node);
-            if (!label.isEmpty() && PAYMENT_ACTION_PATTERN.matcher(label).find()) {
+            if (!label.isEmpty() && (PAYMENT_ACTION_PATTERN.matcher(label).find()
+                || (extra != null && extra.matcher(label).find()))) {
                 return label.length() > 24 ? label.substring(0, 24) : label;
             }
             if (node.isClickable()) {
-                String childHit = collectMatchingPaymentLabel(node, 0);
+                String childHit = collectMatchingSensitiveLabel(node, 0, extra);
                 if (childHit != null) return childHit;
             }
         }
@@ -439,7 +475,7 @@ public class CcaAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             try {
-                String hit = scanPaymentConflict(child, px, py, tol, depth + 1);
+                String hit = scanSensitiveConflict(child, px, py, tol, depth + 1, extra);
                 if (hit != null) return hit;
             } finally {
                 recycleNodeCompat(child);
@@ -448,10 +484,11 @@ public class CcaAccessibilityService extends AccessibilityService {
         return null;
     }
 
-    private String collectMatchingPaymentLabel(AccessibilityNodeInfo node, int depth) {
+    private String collectMatchingSensitiveLabel(AccessibilityNodeInfo node, int depth, Pattern extra) {
         if (node == null || depth > 4) return null;
         String label = nodeLabel(node);
-        if (!label.isEmpty() && PAYMENT_ACTION_PATTERN.matcher(label).find()) {
+        if (!label.isEmpty() && (PAYMENT_ACTION_PATTERN.matcher(label).find()
+            || (extra != null && extra.matcher(label).find()))) {
             return label.length() > 24 ? label.substring(0, 24) : label;
         }
         int count = node.getChildCount();
@@ -459,13 +496,91 @@ public class CcaAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             try {
-                String hit = collectMatchingPaymentLabel(child, depth + 1);
+                String hit = collectMatchingSensitiveLabel(child, depth + 1, extra);
                 if (hit != null) return hit;
             } finally {
                 recycleNodeCompat(child);
             }
         }
         return null;
+    }
+
+    private static final Pattern LOADING_TEXT_PATTERN = Pattern.compile("加载中|正在加载|Loading", Pattern.CASE_INSENSITIVE);
+
+    public String getUiFingerprint() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try {
+            sb.append(root.getPackageName() != null ? root.getPackageName() : "");
+            sb.append('|').append(currentClassName != null ? currentClassName : "");
+            int[] count = new int[]{0};
+            int[] texts = new int[]{0};
+            appendFingerprint(root, 0, count, texts, sb);
+            sb.append("|n=").append(count[0]);
+            return sb.toString();
+        } finally {
+            recycleNodeCompat(root);
+        }
+    }
+
+    private void appendFingerprint(AccessibilityNodeInfo node, int depth, int[] count, int[] texts, StringBuilder sb) {
+        if (node == null || depth > 8 || count[0] > 90) return;
+        count[0]++;
+        if (texts[0] < 12 && node.isVisibleToUser()) {
+            String lbl = nodeLabel(node);
+            if (!lbl.isEmpty()) {
+                sb.append('|').append(lbl.length() > 14 ? lbl.substring(0, 14) : lbl);
+                texts[0]++;
+            }
+        }
+        int n = node.getChildCount();
+        for (int i = 0; i < n; i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            try {
+                appendFingerprint(c, depth + 1, count, texts, sb);
+            } finally {
+                recycleNodeCompat(c);
+            }
+        }
+    }
+
+    public boolean isScreenLoading() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return true;
+        int[] contentNodes = new int[]{0};
+        boolean[] hasLoadingText = new boolean[]{false};
+        try {
+            scanLoadingState(root, 0, contentNodes, hasLoadingText);
+            return hasLoadingText[0] && contentNodes[0] < 5;
+        } finally {
+            recycleNodeCompat(root);
+        }
+    }
+
+    private void scanLoadingState(AccessibilityNodeInfo node, int depth, int[] contentNodes, boolean[] hasLoadingText) {
+        if (node == null || depth > 10 || contentNodes[0] >= 5) return;
+        if (node.isVisibleToUser()) {
+            String lbl = nodeLabel(node);
+            if (!lbl.isEmpty()) {
+                if (LOADING_TEXT_PATTERN.matcher(lbl).find()) {
+                    hasLoadingText[0] = true;
+                } else {
+                    contentNodes[0]++;
+                }
+            }
+        }
+        int n = node.getChildCount();
+        for (int i = 0; i < n; i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            try {
+                scanLoadingState(c, depth + 1, contentNodes, hasLoadingText);
+            } finally {
+                recycleNodeCompat(c);
+            }
+        }
     }
 
     private static String nodeLabel(AccessibilityNodeInfo node) {
@@ -479,16 +594,65 @@ public class CcaAccessibilityService extends AccessibilityService {
         return !ts.isEmpty() ? ts : ds;
     }
 
+    private static final Pattern SEARCH_ID_PATTERN = Pattern.compile(
+        "search|query|edit|input|find",
+        Pattern.CASE_INSENSITIVE
+    );
+
     public JSONArray dumpUiNodes(int screenW, int screenH, int maxNodes) {
         JSONArray out = new JSONArray();
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return out;
+        List<JSONObject> priorityNodes = new ArrayList<>();
+        List<JSONObject> normalNodes = new ArrayList<>();
         try {
-            collectUiNodes(root, screenW, screenH, maxNodes, out, 0);
+            collectUiNodes(root, screenW, screenH, maxNodes, priorityNodes, normalNodes, 0);
         } finally {
             recycleNodeCompat(root);
         }
+        for (JSONObject obj : priorityNodes) {
+            if (out.length() >= maxNodes) break;
+            out.put(obj);
+        }
+        for (JSONObject obj : normalNodes) {
+            if (out.length() >= maxNodes) break;
+            out.put(obj);
+        }
         return out;
+    }
+
+    private static String shortResourceId(AccessibilityNodeInfo node) {
+        try {
+            String raw = node.getViewIdResourceName();
+            if (raw == null || raw.isEmpty()) return "";
+            int slash = raw.lastIndexOf('/');
+            String tail = slash >= 0 ? raw.substring(slash + 1) : raw;
+            return tail.length() > 28 ? tail.substring(0, 28) : tail;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String collectFirstChildLabel(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 4) return "";
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try {
+                if (child.isVisibleToUser()) {
+                    String lbl = nodeLabel(child);
+                    if (!lbl.isEmpty()) {
+                        return lbl.length() > 40 ? lbl.substring(0, 40) : lbl;
+                    }
+                    String nested = collectFirstChildLabel(child, depth + 1);
+                    if (!nested.isEmpty()) return nested;
+                }
+            } finally {
+                recycleNodeCompat(child);
+            }
+        }
+        return "";
     }
 
     private void collectUiNodes(
@@ -496,39 +660,59 @@ public class CcaAccessibilityService extends AccessibilityService {
         int screenW,
         int screenH,
         int maxNodes,
-        JSONArray out,
+        List<JSONObject> priorityNodes,
+        List<JSONObject> normalNodes,
         int depth
     ) {
-        if (node == null || depth > 16 || out.length() >= maxNodes) return;
+        if (node == null || depth > 16) return;
+        if (priorityNodes.size() >= maxNodes && normalNodes.size() >= maxNodes) return;
 
         if (node.isVisibleToUser()) {
             String text = node.getText() != null ? node.getText().toString().trim() : "";
             String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
             boolean clickable = node.isClickable();
             boolean editable = node.isEditable();
+            String resId = shortResourceId(node);
 
-            if (!text.isEmpty() || !desc.isEmpty() || editable) {
-                Rect r = new Rect();
-                node.getBoundsInScreen(r);
-                if (r.width() > 6 && r.height() > 6
-                    && r.right > 0 && r.bottom > 0
-                    && r.left < screenW && r.top < screenH) {
-                    int x1 = clampNorm(r.left, screenW);
-                    int y1 = clampNorm(r.top, screenH);
-                    int x2 = clampNorm(r.right, screenW);
-                    int y2 = clampNorm(r.bottom, screenH);
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            boolean validBounds = r.width() > 6 && r.height() > 6
+                && r.right > 0 && r.bottom > 0
+                && r.left < screenW && r.top < screenH;
+
+            if (validBounds) {
+                int x1 = clampNorm(r.left, screenW);
+                int y1 = clampNorm(r.top, screenH);
+                int x2 = clampNorm(r.right, screenW);
+                int y2 = clampNorm(r.bottom, screenH);
+
+                if (text.isEmpty() && desc.isEmpty() && clickable && y1 < 220 && (x2 - x1) >= 280) {
+                    String childHint = collectFirstChildLabel(node, 0);
+                    if (!childHint.isEmpty()) text = childHint;
+                }
+
+                boolean isSearchId = !resId.isEmpty() && SEARCH_ID_PATTERN.matcher(resId).find();
+                boolean isTopBar = y1 < 220 && (clickable || !text.isEmpty() || !desc.isEmpty());
+                boolean isPriority = editable || isSearchId || isTopBar;
+
+                if (!text.isEmpty() || !desc.isEmpty() || editable || isSearchId) {
                     try {
                         JSONObject obj = new JSONObject();
                         if (!text.isEmpty()) obj.put("text", text.length() > 40 ? text.substring(0, 40) : text);
                         if (!desc.isEmpty() && !desc.equals(text)) {
                             obj.put("desc", desc.length() > 40 ? desc.substring(0, 40) : desc);
                         }
+                        if (!resId.isEmpty()) obj.put("id", resId);
                         JSONArray bounds = new JSONArray();
                         bounds.put(x1).put(y1).put(x2).put(y2);
                         obj.put("bounds", bounds);
                         if (clickable) obj.put("clickable", true);
                         if (editable) obj.put("editable", true);
-                        out.put(obj);
+                        if (isPriority) {
+                            if (priorityNodes.size() < maxNodes) priorityNodes.add(obj);
+                        } else if (normalNodes.size() < maxNodes) {
+                            normalNodes.add(obj);
+                        }
                     } catch (Exception ignored) {}
                 }
             }
@@ -536,11 +720,10 @@ public class CcaAccessibilityService extends AccessibilityService {
 
         int count = node.getChildCount();
         for (int i = 0; i < count; i++) {
-            if (out.length() >= maxNodes) break;
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             try {
-                collectUiNodes(child, screenW, screenH, maxNodes, out, depth + 1);
+                collectUiNodes(child, screenW, screenH, maxNodes, priorityNodes, normalNodes, depth + 1);
             } finally {
                 recycleNodeCompat(child);
             }
@@ -612,11 +795,116 @@ public class CcaAccessibilityService extends AccessibilityService {
         return resultRef.get();
     }
 
+    public boolean isSystemJumpOrPermissionDialog(String activePkg) {
+        if (activePkg != null && SYSTEM_JUMP_DIALOG_PACKAGES.contains(activePkg)) {
+            return true;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            return hasJumpDialogText(root, 0);
+        } finally {
+            recycleNodeCompat(root);
+        }
+    }
+
+    private boolean hasJumpDialogText(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 10) return false;
+        if (node.isVisibleToUser()) {
+            String lbl = nodeLabel(node);
+            if (!lbl.isEmpty() && JUMP_DIALOG_TEXT_PATTERN.matcher(lbl).find()) {
+                return true;
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try {
+                if (hasJumpDialogText(child, depth + 1)) return true;
+            } finally {
+                recycleNodeCompat(child);
+            }
+        }
+        return false;
+    }
+
+    public boolean performAccessibilityClickAt(int px, int py) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        AccessibilityNodeInfo[] bestRef = new AccessibilityNodeInfo[1];
+        long[] bestArea = new long[]{Long.MAX_VALUE};
+        try {
+            findSmallestNodeAtPoint(root, px, py, 16, 0, bestRef, bestArea);
+            AccessibilityNodeInfo target = bestRef[0];
+            if (target == null) return false;
+
+            AccessibilityNodeInfo cur = target;
+            boolean ownsCur = false;
+            try {
+                for (int up = 0; up < 6 && cur != null; up++) {
+                    if (cur.isClickable()) {
+                        if (cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return true;
+                        }
+                    }
+                    AccessibilityNodeInfo parent = cur.getParent();
+                    if (ownsCur) recycleNodeCompat(cur);
+                    cur = parent;
+                    ownsCur = true;
+                }
+            } finally {
+                if (ownsCur && cur != null) recycleNodeCompat(cur);
+                recycleNodeCompat(target);
+            }
+            return false;
+        } finally {
+            recycleNodeCompat(root);
+        }
+    }
+
+    private void findSmallestNodeAtPoint(
+        AccessibilityNodeInfo node,
+        int px,
+        int py,
+        int tol,
+        int depth,
+        AccessibilityNodeInfo[] bestRef,
+        long[] bestArea
+    ) {
+        if (node == null || depth > 18) return;
+        if (node.isVisibleToUser()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.width() > 4 && r.height() > 4
+                && px >= r.left - tol && px <= r.right + tol
+                && py >= r.top - tol && py <= r.bottom + tol) {
+                long area = (long) r.width() * (long) r.height();
+                if (area < bestArea[0]) {
+                    AccessibilityNodeInfo copy = AccessibilityNodeInfo.obtain(node);
+                    if (bestRef[0] != null) recycleNodeCompat(bestRef[0]);
+                    bestRef[0] = copy;
+                    bestArea[0] = area;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try {
+                findSmallestNodeAtPoint(child, px, py, tol, depth + 1, bestRef, bestArea);
+            } finally {
+                recycleNodeCompat(child);
+            }
+        }
+    }
+
     public boolean performTapPx(float px, float py) {
         Path path = new Path();
         path.moveTo(Math.max(1f, px), Math.max(1f, py));
         GestureDescription.StrokeDescription stroke =
-            new GestureDescription.StrokeDescription(path, 0, 60);
+            new GestureDescription.StrokeDescription(path, 0, 50);
         GestureDescription gesture = new GestureDescription.Builder()
             .addStroke(stroke)
             .build();
@@ -667,50 +955,149 @@ public class CcaAccessibilityService extends AccessibilityService {
         if (text == null || text.isEmpty()) return false;
         if (px >= 0f && py >= 0f) {
             performTapPx(px, py);
-            try { Thread.sleep(220); } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
         }
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return false;
-        AccessibilityNodeInfo target = null;
-        try {
-            target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-            if (target == null && px >= 0f && py >= 0f) {
-                target = findEditableAtPoint(root, Math.round(px), Math.round(py), 0);
-            }
-            if (target == null) return false;
+        int[] size = getScreenSize();
+        int screenH = Math.max(1, size[1]);
+        boolean setOk = false;
 
-            boolean setOk = false;
-            try {
-                Bundle args = new Bundle();
-                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
-                setOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-            } catch (Exception ignored) {
-                setOk = false;
-            }
-
-            if (!setOk) {
-                if (setClipboardTextBlocking(text)) {
-                    setOk = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+        for (int attempt = 0; attempt < 6; attempt++) {
+            if (attempt > 0 || (px >= 0f && py >= 0f)) {
+                try { Thread.sleep(110); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
                 }
             }
 
-            if (submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) continue;
+            AccessibilityNodeInfo target = null;
+            try {
+                target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (target == null && px >= 0f && py >= 0f) {
+                    target = findEditableAtPoint(root, Math.round(px), Math.round(py), 0);
+                }
+                if (target == null) {
+                    target = findFirstVisibleEditable(root, 0);
+                }
+                if (target == null) continue;
+
                 try {
-                    List<AccessibilityNodeInfo.AccessibilityAction> actions = target.getActionList();
-                    if (actions != null && actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER)) {
-                        target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                    Bundle args = new Bundle();
+                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+                    setOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                } catch (Exception ignored) {
+                    setOk = false;
+                }
+
+                if (!setOk) {
+                    if (setClipboardTextBlocking(text)) {
+                        setOk = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
                     }
-                } catch (Exception ignored) {}
+                }
+
+                if (submit && setOk) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        try {
+                            List<AccessibilityNodeInfo.AccessibilityAction> actions = target.getActionList();
+                            if (actions != null && actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER)) {
+                                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+                break;
+            } finally {
+                if (target != null && target != root) recycleNodeCompat(target);
+                recycleNodeCompat(root);
             }
-            return setOk;
-        } finally {
-            if (target != null && target != root) recycleNodeCompat(target);
-            recycleNodeCompat(root);
         }
+
+        if (submit && setOk) {
+            try { Thread.sleep(140); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return setOk;
+            }
+            AccessibilityNodeInfo rootAfter = getRootInActiveWindow();
+            if (rootAfter != null) {
+                AccessibilityNodeInfo searchBtn = null;
+                try {
+                    searchBtn = findTopSearchButton(rootAfter, screenH, 0);
+                    if (searchBtn != null) {
+                        boolean clicked = false;
+                        try {
+                            clicked = searchBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        } catch (Exception ignored) {}
+                        if (!clicked) {
+                            Rect r = new Rect();
+                            searchBtn.getBoundsInScreen(r);
+                            if (r.width() > 0 && r.height() > 0) {
+                                performTapPx(r.exactCenterX(), r.exactCenterY());
+                            }
+                        }
+                    }
+                } finally {
+                    if (searchBtn != null && searchBtn != rootAfter) recycleNodeCompat(searchBtn);
+                    recycleNodeCompat(rootAfter);
+                }
+            }
+        }
+
+        return setOk;
+    }
+
+    private AccessibilityNodeInfo findFirstVisibleEditable(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 16) return null;
+        if (node.isVisibleToUser() && node.isEditable()) {
+            return node;
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo hit = findFirstVisibleEditable(child, depth + 1);
+            if (hit != null) {
+                if (hit != child) recycleNodeCompat(child);
+                return hit;
+            }
+            recycleNodeCompat(child);
+        }
+        return null;
+    }
+
+    private static final Pattern SEARCH_BTN_ID_PATTERN = Pattern.compile(
+        "search_btn|btn_search|search_action|tv_search",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private AccessibilityNodeInfo findTopSearchButton(AccessibilityNodeInfo node, int screenH, int depth) {
+        if (node == null || depth > 16) return null;
+        if (node.isVisibleToUser() && !node.isEditable()) {
+            String lbl = nodeLabel(node).trim();
+            String resId = shortResourceId(node);
+            boolean labelMatch = "搜索".equals(lbl) || "搜".equals(lbl) || "查找".equals(lbl);
+            boolean idMatch = !resId.isEmpty() && SEARCH_BTN_ID_PATTERN.matcher(resId).find();
+            if (labelMatch || idMatch) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                int yNorm = clampNorm(r.top, screenH);
+                if (r.width() > 6 && r.height() > 6 && yNorm < 260) {
+                    return node;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo hit = findTopSearchButton(child, screenH, depth + 1);
+            if (hit != null) {
+                if (hit != child) recycleNodeCompat(child);
+                return hit;
+            }
+            recycleNodeCompat(child);
+        }
+        return null;
     }
 
     private boolean setClipboardTextBlocking(String text) {

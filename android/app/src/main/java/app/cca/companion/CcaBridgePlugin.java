@@ -801,7 +801,7 @@ public class CcaBridgePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", false);
             ret.put("needsAccessibility", true);
-            ret.put("message", "请先在系统无障碍中开启「CCA 代操作助手」");
+            ret.put("message", "请先在系统无障碍中开启「小钳子代操作助手」");
             call.resolve(ret);
             return;
         }
@@ -1048,7 +1048,7 @@ public class CcaBridgePlugin extends Plugin {
     @PluginMethod
     public void scheduleNotification(PluginCall call) {
         int id = call.getInt("id", (int) (System.currentTimeMillis() % 1000000));
-        String title = call.getString("title", "CCA 提醒");
+        String title = call.getString("title", "小钳子提醒");
         String body = call.getString("body", "");
         int delaySeconds = Math.max(0, call.getInt("delaySeconds", 0));
         boolean urgent = Boolean.TRUE.equals(call.getBoolean("urgent", false));
@@ -1642,7 +1642,7 @@ public class CcaBridgePlugin extends Plugin {
         int rawMinute = call.getInt("minute", 0);
         int hour = Math.max(0, Math.min(23, rawHour));
         int minute = Math.max(0, Math.min(59, rawMinute));
-        String message = call.getString("message", "CCA 闹钟");
+        String message = call.getString("message", "小钳子闹钟");
         boolean skipUi = Boolean.TRUE.equals(call.getBoolean("skipUi", false));
         JSArray daysArr = call.getArray("days");
         ArrayList<Integer> daysList = null;
@@ -1721,7 +1721,7 @@ public class CcaBridgePlugin extends Plugin {
     @PluginMethod
     public void setTimer(PluginCall call) {
         int seconds = Math.max(1, call.getInt("seconds", 60));
-        String message = call.getString("message", "CCA 倒计时");
+        String message = call.getString("message", "小钳子倒计时");
         boolean skipUi = Boolean.TRUE.equals(call.getBoolean("skipUi", false));
 
         boolean ok = false;

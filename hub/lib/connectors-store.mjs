@@ -29,6 +29,7 @@ export async function getConnectors() {
         : savedCfg;
       return {
         ...it,
+        ...(def ? { category: def.category, name: it.name || def.name } : {}),
         ...(mergedCfg ? { config: mergedCfg } : {}),
       };
     });

@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Eye,
   EyeOff,
@@ -14,6 +17,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { ccaBridge } from '../bridge/ccaBridge';
+import { MCP_CONNECTOR_GUIDES } from '../data/defaults';
 import type {
   CloudConnectorItem,
   CcaSettings,
@@ -27,6 +31,7 @@ import {
   testExpress,
   testFeishu,
   testGitHub,
+  testMcpConnector,
   testQWeather,
   testRss,
   testSteam,
@@ -34,16 +39,37 @@ import {
 
 interface ConnectorConfigPanelProps {
   conn: CloudConnectorItem;
+  allConnectors?: CloudConnectorItem[];
   settings: CcaSettings;
   permissions: PermissionsStatus;
   onRefreshPermissions: () => void;
-  onSaveConfig: (connId: string, config: Record<string, string>, account?: string) => void;
+  onSaveConfig: (
+    connId: string,
+    config: Record<string, string>,
+    account?: string,
+    nextAccess?: CloudConnectorItem['access']
+  ) => void;
   onRefreshShipments?: () => void;
   onToast: (msg: string) => void;
 }
 
+const MCP_PANEL_IDS = [
+  'amap-ride',
+  'didi-ride',
+  'luckin-mcp',
+  'mcd-mcp',
+  'train-12306',
+  'variflight-mcp',
+  'fliggy-travel',
+];
+
+export function isMcpConnector(id: string): boolean {
+  return Boolean(MCP_CONNECTOR_GUIDES[id]);
+}
+
 export function isConnectorConfigurable(id: string): boolean {
   return [
+    ...MCP_PANEL_IDS,
     'amap',
     'qweather',
     'feishu',
@@ -56,13 +82,82 @@ export function isConnectorConfigurable(id: string): boolean {
   ].includes(id);
 }
 
+export function isMcpConnectorReady(
+  conn: CloudConnectorItem,
+  allConnectors: CloudConnectorItem[] = []
+): boolean {
+  if (conn.access === 'off') return false;
+  const cfg = conn.config || {};
+  switch (conn.id) {
+    case 'amap-ride': {
+      if (cfg.apiKey?.trim()) return true;
+      if (cfg.reuseAmapKey !== 'false') {
+        const amap = allConnectors.find((c) => c.id === 'amap');
+        return Boolean(amap?.config?.apiKey?.trim());
+      }
+      return false;
+    }
+    case 'didi-ride':
+    case 'variflight-mcp':
+    case 'fliggy-travel':
+      return Boolean(cfg.apiKey?.trim());
+    case 'luckin-mcp':
+    case 'mcd-mcp':
+      return Boolean(cfg.token?.trim());
+    case 'train-12306':
+      return true;
+    case 'express-track':
+      return Boolean(cfg.key?.trim() && cfg.mcpEnabled !== 'false');
+    default:
+      return false;
+  }
+}
+
+export function getActiveMcpServices(
+  connectors: CloudConnectorItem[]
+): Array<{ id: string; name: string; category: string; access: string }> {
+  return connectors
+    .filter((c) => isMcpConnector(c.id) && isMcpConnectorReady(c, connectors))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      category: c.category,
+      access: c.access,
+    }));
+}
+
 export function getConnectorStatusBadge(
   conn: CloudConnectorItem,
-  permissions: PermissionsStatus
+  permissions: PermissionsStatus,
+  allConnectors: CloudConnectorItem[] = []
 ): { ok: boolean; text: string } | null {
+  if (conn.id === 'train-12306') {
+    return conn.access !== 'off'
+      ? { ok: true, text: 'MCP 免密就绪' }
+      : { ok: false, text: '未开启' };
+  }
   if (conn.access === 'off') return { ok: false, text: '已关闭' };
   const cfg = conn.config || {};
   switch (conn.id) {
+    case 'amap-ride': {
+      if (cfg.apiKey?.trim()) return { ok: true, text: 'MCP 已配置' };
+      if (cfg.reuseAmapKey !== 'false') {
+        const amap = allConnectors.find((c) => c.id === 'amap');
+        if (amap?.config?.apiKey?.trim()) return { ok: true, text: '复用高德 Key' };
+      }
+      return { ok: false, text: '未授权' };
+    }
+    case 'didi-ride':
+    case 'variflight-mcp':
+    case 'fliggy-travel':
+      return cfg.apiKey?.trim()
+        ? { ok: true, text: 'MCP 已配置' }
+        : { ok: false, text: '未授权' };
+    case 'luckin-mcp':
+    case 'mcd-mcp':
+      return cfg.token?.trim()
+        ? { ok: true, text: 'MCP 已配置' }
+        : { ok: false, text: '未授权' };
     case 'amap':
       return cfg.apiKey
         ? { ok: true, text: '已配置 Key' }
@@ -75,10 +170,14 @@ export function getConnectorStatusBadge(
       return (cfg.appId && cfg.appSecret) || cfg.webhookUrl
         ? { ok: true, text: '已配置' }
         : { ok: false, text: '未配置' };
-    case 'express-track':
-      return cfg.key && cfg.customer
-        ? { ok: true, text: '已配置 API' }
-        : { ok: false, text: '仅短信提取' };
+    case 'express-track': {
+      const hasMcp = Boolean(cfg.key?.trim() && cfg.mcpEnabled !== 'false');
+      if (cfg.key && cfg.customer) {
+        return { ok: true, text: hasMcp ? 'API + MCP' : '已配置 API' };
+      }
+      if (hasMcp) return { ok: true, text: 'MCP 已配置' };
+      return { ok: false, text: '仅短信提取' };
+    }
     case 'netease-music':
       return permissions.notificationListener
         ? { ok: true, text: '已授权' }
@@ -134,6 +233,7 @@ const SecretInput: React.FC<{
 
 export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
   conn,
+  allConnectors = [],
   settings,
   permissions,
   onRefreshPermissions,
@@ -145,12 +245,16 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
   const [testing, setTesting] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [nowPlaying, setNowPlaying] = useState<NowPlayingInfo | null>(null);
+  const [guideOpen, setGuideOpen] = useState(() => !isMcpConnectorReady(conn, allConnectors));
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(conn.config?.customUrl?.trim()));
 
   const configSig = JSON.stringify(conn.config || {});
 
   useEffect(() => {
     setDraft({ ...(conn.config || {}) });
     setMsg(null);
+    setGuideOpen(!isMcpConnectorReady(conn, allConnectors));
+    setAdvancedOpen(Boolean(conn.config?.customUrl?.trim()));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn.id, configSig]);
 
@@ -185,6 +289,179 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
         <span>{msg.text}</span>
       </div>
     ) : null;
+
+  const openPortalUrl = (url: string) => {
+    ccaBridge.openDeepLink({ url, fallbackUrl: url }).catch(() => {
+      try {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } catch {}
+    });
+  };
+
+  const mcpGuide = MCP_CONNECTOR_GUIDES[conn.id];
+  if (mcpGuide && MCP_PANEL_IDS.includes(conn.id)) {
+    const amapConn = allConnectors.find((c) => c.id === 'amap');
+    const amapHasKey = Boolean(amapConn?.config?.apiKey?.trim());
+    const reuseAmap = draft.reuseAmapKey !== 'false';
+    const keyField = mcpGuide.keyField;
+    const isOff = conn.access === 'off';
+    const enableAccess = mcpGuide.defaultEnableAccess || 'approve';
+
+    const handleSaveMcp = (forceEnable: boolean) => {
+      const nextCfg: Record<string, string> = {
+        ...draft,
+        customUrl: (draft.customUrl || '').trim(),
+      };
+      if (keyField) {
+        nextCfg[keyField] = (draft[keyField] || '').trim();
+      }
+      if (mcpGuide.supportsAmapReuse) {
+        nextCfg.reuseAmapKey = reuseAmap ? 'true' : 'false';
+      }
+      const nextAccount = mcpGuide.zeroKey
+        ? 'MCP 免密就绪'
+        : keyField && nextCfg[keyField]
+          ? 'MCP 已配置'
+          : mcpGuide.supportsAmapReuse && reuseAmap && amapHasKey
+            ? '复用高德 Key'
+            : '';
+      onSaveConfig(conn.id, nextCfg, nextAccount, forceEnable ? enableAccess : undefined);
+      setMsg(null);
+      onToast(forceEnable ? '已保存并开启，正在同步给对话' : '已保存，正在同步给对话');
+    };
+
+    return (
+      <div className="pt-2.5 border-t border-[var(--border)] flex flex-col gap-2.5">
+        {/* Auth entry & collapsible 3-step tutorial */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="cca-btn-ghost py-1.5 px-2.5 text-[12px]"
+            onClick={() => openPortalUrl(mcpGuide.portalUrl)}
+          >
+            <ExternalLink size={13} />
+            {mcpGuide.portalLabel}
+          </button>
+          <button
+            type="button"
+            className="cca-btn-ghost py-1.5 px-2.5 text-[12px]"
+            onClick={() => setGuideOpen((v) => !v)}
+          >
+            <BookOpen size={13} />
+            快速获取教程（{mcpGuide.steps.length}步）
+            {guideOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+        </div>
+
+        {guideOpen && (
+          <div className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5 text-[12px] text-[var(--text-muted)] leading-relaxed">
+            <ol className="m-0 pl-4 flex flex-col gap-1 list-decimal">
+              {mcpGuide.steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+            {mcpGuide.extraNote && (
+              <div className="mt-1.5 text-[11.5px] text-[var(--text-faint)]">{mcpGuide.extraNote}</div>
+            )}
+          </div>
+        )}
+
+        {/* Reuse Amap Key toggle */}
+        {mcpGuide.supportsAmapReuse && (
+          <label className="flex items-center justify-between gap-2 text-[12.5px] text-[var(--text)] cursor-pointer py-0.5">
+            <span>
+              复用「高德地图」已填的 Web 服务 Key
+              <span className={`ml-1.5 text-[11px] ${amapHasKey ? 'text-[var(--ok)]' : 'text-[var(--text-faint)]'}`}>
+                {amapHasKey ? '（已检测到）' : '（暂未填写）'}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="accent-[var(--accent)] w-4 h-4 shrink-0"
+              checked={reuseAmap}
+              onChange={(e) => setField('reuseAmapKey', e.target.checked ? 'true' : 'false')}
+            />
+          </label>
+        )}
+
+        {/* Credential input */}
+        {keyField && (
+          <div className="flex flex-col gap-1">
+            {mcpGuide.keyLabel && (
+              <span className="text-[11.5px] text-[var(--text-muted)]">{mcpGuide.keyLabel}</span>
+            )}
+            <SecretInput
+              value={draft[keyField] || ''}
+              onChange={(v) => setField(keyField, v)}
+              placeholder={mcpGuide.keyPlaceholder || '填入个人授权 Key / Token'}
+            />
+          </div>
+        )}
+
+        {/* Optional advanced endpoint override */}
+        <div>
+          <button
+            type="button"
+            className="bg-transparent border-0 p-0 text-[11.5px] text-[var(--text-faint)] flex items-center gap-1 cursor-pointer"
+            onClick={() => setAdvancedOpen((v) => !v)}
+          >
+            {advancedOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            高级：自定义 MCP 地址（可选）
+          </button>
+          {advancedOpen && (
+            <input
+              type="url"
+              className="cca-field text-[12.5px] mt-1.5"
+              value={draft.customUrl || ''}
+              onChange={(e) => setField('customUrl', e.target.value)}
+              placeholder={mcpGuide.defaultUrl || 'https://...（留空使用官方默认地址）'}
+            />
+          )}
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="cca-btn-primary py-1.5 px-3 text-[12.5px]"
+            onClick={() => handleSaveMcp(isOff)}
+          >
+            <Save size={13} />
+            {isOff ? '保存并开启' : '保存'}
+          </button>
+          <button
+            type="button"
+            disabled={testing}
+            className="cca-btn-ghost py-1.5 px-3 text-[12.5px]"
+            onClick={() =>
+              runTest(() =>
+                testMcpConnector(settings, {
+                  connectorId: conn.id,
+                  config: {
+                    ...draft,
+                    ...(keyField ? { [keyField]: (draft[keyField] || '').trim() } : {}),
+                    customUrl: (draft.customUrl || '').trim(),
+                    ...(mcpGuide.supportsAmapReuse ? { reuseAmapKey: reuseAmap ? 'true' : 'false' } : {}),
+                  },
+                })
+              )
+            }
+          >
+            <RefreshCw size={13} className={testing ? 'animate-spin' : ''} />
+            测试连接
+          </button>
+        </div>
+
+        {renderStatusMsg()}
+
+        {mcpGuide.examplePrompts.length > 0 && (
+          <div className="text-[11.5px] text-[var(--text-faint)] leading-relaxed">
+            开启后直接和小钳子说：{mcpGuide.examplePrompts.map((p) => `「${p}」`).join('、')}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (conn.id === 'amap') {
     return (
@@ -393,15 +670,26 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
   }
 
   if (conn.id === 'express-track') {
+    const mcpEnabled = draft.mcpEnabled !== 'false';
     return (
       <div className="pt-2.5 border-t border-[var(--border)] flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="cca-btn-ghost py-1.5 px-2.5 text-[12px]"
+            onClick={() => openPortalUrl('https://api.kuaidi100.com/')}
+          >
+            <ExternalLink size={13} />
+            打开快递100平台
+          </button>
+        </div>
         <SecretInput value={draft.key || ''} onChange={(v) => setField('key', v)} placeholder="快递100 授权 Key" />
         <input
           type="text"
           className="cca-field text-[13px]"
           value={draft.customer || ''}
           onChange={(e) => setField('customer', e.target.value)}
-          placeholder="快递100 Customer"
+          placeholder="快递100 Customer（可选，仅用 MCP 可留空）"
         />
         <input
           type="text"
@@ -410,6 +698,15 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
           onChange={(e) => setField('phoneTail', e.target.value)}
           placeholder="收件手机号后 4 位（顺丰查询需要，可选）"
         />
+        <label className="flex items-center justify-between gap-2 text-[12.5px] text-[var(--text)] cursor-pointer py-0.5">
+          <span>同步为快递 100 MCP（对话直接查运费/时效/物流）</span>
+          <input
+            type="checkbox"
+            className="accent-[var(--accent)] w-4 h-4 shrink-0"
+            checked={mcpEnabled}
+            onChange={(e) => setField('mcpEnabled', e.target.checked ? 'true' : 'false')}
+          />
+        </label>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -418,7 +715,8 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
               key: (draft.key || '').trim(),
               customer: (draft.customer || '').trim(),
               phoneTail: (draft.phoneTail || '').trim(),
-            }, draft.key && draft.customer ? '快递100 已配置' : '')}
+              mcpEnabled: mcpEnabled ? 'true' : 'false',
+            }, draft.key && draft.customer ? 'API + MCP' : draft.key && mcpEnabled ? 'MCP 已配置' : '')}
           >
             <Save size={13} />
             保存
@@ -430,7 +728,15 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
             onClick={() => runTest(() => testExpress(settings, { key: draft.key, customer: draft.customer }))}
           >
             <RefreshCw size={13} className={testing ? 'animate-spin' : ''} />
-            测试连接
+            测试 API
+          </button>
+          <button
+            type="button"
+            disabled={testing}
+            className="cca-btn-ghost py-1.5 px-3 text-[12.5px]"
+            onClick={() => runTest(() => testMcpConnector(settings, { connectorId: conn.id, config: { ...draft, key: (draft.key || '').trim(), mcpEnabled: 'true' } }))}
+          >
+            测试 MCP
           </button>
           <button
             type="button"
@@ -452,7 +758,7 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
         </div>
         {renderStatusMsg()}
         <div className="text-[11.5px] text-[var(--text-faint)] leading-relaxed">
-          不填 Key 也会自动从短信提取单号与取件码；填入快递100 API 后每 30 分钟自动盯派送中/到驿站提醒。
+          不填 Key 也会自动从短信提取单号与取件码；填入 Key 后可同时启用 MCP（对话算运费/查物流）与 30 分钟定时派送预警。
         </div>
       </div>
     );

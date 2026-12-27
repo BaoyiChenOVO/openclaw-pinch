@@ -730,6 +730,97 @@ html[data-theme="dark"] {
     box-shadow: var(--shadow-card);
   }
 
+  /* Swipe-to-delete list rows (e.g. pickup / parcel cards) */
+  .cca-swipe-row {
+    display: grid;
+    grid-template-rows: 1fr;
+    border-bottom: 1px solid var(--border);
+    transition:
+      grid-template-rows 220ms var(--ease-out),
+      opacity 180ms var(--ease-out),
+      border-color 160ms var(--ease-out);
+  }
+
+  .cca-swipe-row:last-child {
+    border-bottom-color: transparent;
+  }
+
+  .cca-swipe-row[data-removing="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    border-bottom-color: transparent;
+    pointer-events: none;
+  }
+
+  .cca-swipe-row-inner {
+    position: relative;
+    overflow: hidden;
+    min-height: 0;
+    margin: 0 -8px;
+    border-radius: 14px;
+  }
+
+  .cca-swipe-action {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border: 0;
+    margin: 0;
+    padding: 0 18px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    background: var(--danger);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-out), background-color 150ms var(--ease-out);
+  }
+
+  .cca-swipe-action[data-revealed="true"] {
+    opacity: 1;
+  }
+
+  .cca-swipe-action[data-interactive="true"] {
+    pointer-events: auto;
+  }
+
+  .cca-swipe-action-inner {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 48px;
+    transition: transform 160ms var(--ease-out);
+  }
+
+  .cca-swipe-action[data-armed="true"] .cca-swipe-action-inner {
+    transform: scale(1.1);
+  }
+
+  .cca-swipe-content {
+    position: relative;
+    z-index: 1;
+    background: var(--surface);
+    padding-left: 8px;
+    padding-right: 8px;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    transform: translate3d(0, 0, 0);
+    transition: transform 240ms var(--ease-out);
+    will-change: transform;
+  }
+
+  .cca-swipe-content[data-dragging="true"] {
+    transition: none;
+  }
+
   .cca-card-amber {
     background: var(--amber-soft);
     border: 1px solid rgba(217, 119, 6, 0.28);
@@ -1740,7 +1831,10 @@ html:active-view-transition-type(theme-fade)::view-transition-new(root) {
   .cca-dock-indicator,
   .cca-segment-indicator,
   .cca-switch-thumb,
-  .cca-dock-tab svg {
+  .cca-dock-tab svg,
+  .cca-swipe-row,
+  .cca-swipe-content,
+  .cca-swipe-action-inner {
     transition-property: opacity, background-color, color;
     transition-duration: 120ms;
   }

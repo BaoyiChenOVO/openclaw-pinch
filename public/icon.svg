@@ -1,12 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="30" fill="#09090B" />
-  <rect x="2" y="2" width="124" height="124" rx="28" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2" />
-  <path
-    d="M34 90V40L64 70L94 40V90"
-    stroke="#F4F4F5"
-    stroke-width="10"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <circle cx="64" cy="40" r="7" fill="#38BDF8" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="pinchBlue" x1="112" y1="400" x2="400" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7AD4FF" />
+      <stop offset="50%" stop-color="#41AAFF" />
+      <stop offset="100%" stop-color="#2684FF" />
+    </linearGradient>
+    <clipPath id="cardClip">
+      <rect width="512" height="512" rx="112" />
+    </clipPath>
+    <pattern id="diagGrid" width="84" height="84" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M 0 0 L 84 0 M 0 0 L 0 84" stroke="#E2E8F0" stroke-width="2" />
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <rect width="512" height="512" fill="#FFFFFF" />
+    <rect width="512" height="512" fill="url(#diagGrid)" opacity="0.85" />
+    <g transform="rotate(45 256 256)" fill="url(#pinchBlue)">
+      <!-- Upper abstract claw (rotates to upper-right, opening toward central diagonal channel) -->
+      <path d="M234 90 H278 V126 C322 130 356 154 358 188 C360 212 344 228 314 236 C324 216 320 192 302 178 C286 165 268 164 256 172 C244 164 226 165 210 178 C192 192 188 216 198 236 C168 228 152 212 154 188 C156 154 190 130 234 126 Z" />
+      <!-- Lower abstract claw (exact 180-deg twin across the central diagonal channel) -->
+      <path transform="rotate(180 256 256)" d="M234 90 H278 V126 C322 130 356 154 358 188 C360 212 344 228 314 236 C324 216 320 192 302 178 C286 165 268 164 256 172 C244 164 226 165 210 178 C192 192 188 216 198 236 C168 228 152 212 154 188 C156 154 190 130 234 126 Z" />
+    </g>
+  </g>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" stroke="#E2E8F0" stroke-width="3" />
 </svg>

@@ -88,6 +88,7 @@ import {
   saveProactiveConfig,
   upsertReminder,
 } from '../lib/proactive.mjs';
+import { deletePlan, listPlans, togglePlanStatus, upsertPlan } from '../lib/plans.mjs';
 import { getTask, listTasks, runTaskAsync, saveTask } from '../lib/tasks.mjs';
 import {
   buildClickProbeExpression,
@@ -145,6 +146,11 @@ import { testFeishu, getFeishuSummary, sendFeishuWebhook } from '../connectors/f
 import { queryKuaidi100, testExpress } from '../connectors/express.mjs';
 import { fetchGitHubDigest, fetchRssDigest, fetchSteamDigest, testGitHub, testRss, testSteam } from '../connectors/feeds.mjs';
 import { curlFetchOnce, fetchUrlSmart, resolveSingleLink } from '../lib/link-reader.mjs';
+import {
+  buildManagedMcpServers,
+  syncMcpServersToOpenClaw,
+  testMcpConnector,
+} from '../lib/mcp-sync.mjs';
 import {
   decideNextPhoneStep,
   listPhoneAgentSessions,
@@ -623,6 +629,47 @@ export async function handleRequest(req, res) {
       return;
     }
 
+    // Plans (近期计划)
+    if (req.method === 'GET' && pathname === '/api/plans') {
+      sendJson(res, 200, { ok: true, plans: await listPlans() });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/plans') {
+      const body = await readJsonBody(req);
+      const { item, created } = await upsertPlan(body);
+      sendJson(res, 200, { ok: true, item, created });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/plans/complete') {
+      const body = await readJsonBody(req);
+      const resItem = await togglePlanStatus(body.id || body.title, 'done');
+      sendJson(res, 200, { ok: true, item: resItem?.item || null, matched: Boolean(resItem) });
+      return;
+    }
+
+    const planToggleMatch = pathname.match(/^\/api\/plans\/([^/]+)\/toggle$/);
+    if (req.method === 'POST' && planToggleMatch) {
+      const id = decodeURIComponent(planToggleMatch[1]);
+      const body = await readJsonBody(req).catch(() => ({}));
+      const resItem = await togglePlanStatus(id, body.status);
+      if (!resItem) {
+        sendJson(res, 404, { error: 'plan not found' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, item: resItem.item });
+      return;
+    }
+
+    const planDelMatch = pathname.match(/^\/api\/plans\/([^/]+)$/);
+    if (req.method === 'DELETE' && planDelMatch) {
+      const id = decodeURIComponent(planDelMatch[1]);
+      await deletePlan(id);
+      sendJson(res, 200, { ok: true, id });
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/proactive/config') {
       const [config, shipments, reminders, savedLoc] = await Promise.all([
         getProactiveConfig(),
@@ -693,8 +740,17 @@ export async function handleRequest(req, res) {
         sendJson(res, 400, { error: 'userText is required' });
         return;
       }
-      const added = await extractRemindersFromChat(userText, assistantText, body.nowIso);
-      sendJson(res, 200, { ok: true, added });
+      const result = await extractRemindersFromChat(userText, assistantText, body.nowIso, {
+        skipReminders: Boolean(body.skipReminders),
+        skipPlans: Boolean(body.skipPlans),
+        skipPickups: Boolean(body.skipPickups),
+      });
+      sendJson(res, 200, {
+        ok: true,
+        added: result.reminders,
+        addedPlans: result.plans,
+        addedShipments: result.shipments,
+      });
       return;
     }
 
@@ -1716,14 +1772,29 @@ export async function handleRequest(req, res) {
       const body = await readJsonBody(req);
       const { item, created } = await upsertShipment({
         trackingNo: body.trackingNo,
+        pickupCode: body.pickupCode,
         carrierCode: body.carrierCode,
         carrierName: body.carrierName,
-        label: body.label || '',
-        source: 'manual',
+        station: body.station,
+        deadline: body.deadline,
+        label: body.label,
+        kind: body.kind,
+        note: body.note,
+        latestTrace: body.latestTrace,
+        status: body.status,
+        statusLabel: body.statusLabel,
+        source: body.source || 'manual',
       });
       // Immediately try querying Kuaidi100 if configured
       const c = await getConnectorById('express-track');
-      if (c && c.access !== 'off' && c.config?.key && c.config?.customer && !item.trackingNo.startsWith('PICKUP-')) {
+      if (
+        c &&
+        c.access !== 'off' &&
+        c.config?.key &&
+        c.config?.customer &&
+        !item.trackingNo.startsWith('PICKUP-') &&
+        !item.trackingNo.startsWith('MANUAL-')
+      ) {
         const resQ = await queryKuaidi100({
           key: c.config.key,
           customer: c.config.customer,
@@ -1885,8 +1956,38 @@ export async function handleRequest(req, res) {
         };
       });
       await writeJsonAtomic(CONNECTORS_PATH, { items });
+      const mcpSync = await syncMcpServersToOpenClaw(items);
       broadcastSse('connectors.changed', { count: items.length, at: Date.now() });
-      sendJson(res, 200, { ok: true, items });
+      sendJson(res, 200, { ok: true, items, mcpSync });
+      return;
+    }
+
+    // Managed Personal BYOK MCP Connectors
+    if (req.method === 'GET' && pathname === '/api/mcp/status') {
+      const items = await getConnectors();
+      const { activeList } = buildManagedMcpServers(items);
+      sendJson(res, 200, { ok: true, active: activeList });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/mcp/test') {
+      const body = await readJsonBody(req);
+      const connectorId = String(body.connectorId || '').trim();
+      const allConnectors = await getConnectors();
+      const existing = allConnectors.find((c) => c.id === connectorId);
+      const config =
+        body.config && typeof body.config === 'object'
+          ? { ...(existing?.config || {}), ...sanitizeConnectorConfig(body.config) }
+          : existing?.config || {};
+      const result = await testMcpConnector({ connectorId, config, allConnectors });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/mcp/sync') {
+      const items = await getConnectors();
+      const mcpSync = await syncMcpServersToOpenClaw(items);
+      sendJson(res, 200, mcpSync);
       return;
     }
 

@@ -1,7 +1,8 @@
 
 import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CCA_ROOT, ID_RE, INBOX_DIR, PLUGINS_DIR, PLUGIN_DATA_DIR, TASKS_DIR } from './config.mjs';
+import { CCA_ROOT, CONTEXT_DIR, ID_RE, INBOX_DIR, PLUGINS_DIR, PLUGIN_DATA_DIR, TASKS_DIR } from './config.mjs';
 import { safeResolve } from './utils.mjs';
 
 export const sseClients = new Set();
@@ -90,6 +91,16 @@ export function startWorkspaceWatcher() {
     if (!filename || filename.includes('.tmp')) return;
     if (filename.includes('reminders.json')) {
       debounced('reminders', () => broadcastSse('reminders.changed', { at: Date.now() }));
+    }
+    if (filename.includes('plans.json')) {
+      debounced('plans', () => broadcastSse('plans.changed', { at: Date.now() }));
+    }
+  });
+
+  watchSafe('context', CONTEXT_DIR, {}, (_ev, filename) => {
+    if (!filename || filename.includes('.tmp')) return;
+    if (filename.includes('shipments.json')) {
+      debounced('shipments', () => broadcastSse('shipments.changed', { at: Date.now() }));
     }
   });
 

@@ -49,6 +49,7 @@ import { callOpenClaw } from './openclaw.mjs';
 import { listPlugins, matchPluginSubscriptions } from './plugins.mjs';
 import { queryQWeather } from '../connectors/qweather.mjs';
 import { extractFoodPickupFromText, extractTravelFromText, extractTrackingNumbers } from '../connectors/express.mjs';
+import { listPlans, upsertPlan } from './plans.mjs';
 
 let cachedProactiveWeather = { key: '', at: 0, value: null };
 let lastWeatherSource = 'none';
@@ -258,7 +259,7 @@ export async function markPickupCollected({ code = '', trackingNo = '', eventId 
       const sTrack = String(s.trackingNo || '').trim().toUpperCase();
       const hitCode = normCode && (sCode === normCode || sTrack === `PICKUP-${normCode}`);
       const hitTrack = normTrack && sTrack === normTrack;
-      const hitEvent = normEventId && s.smsEventId === normEventId;
+      const hitEvent = normEventId && (s.smsEventId === normEventId || s.id === normEventId);
       if (hitCode || hitTrack || hitEvent) {
         s.status = 'signed';
         s.statusLabel = '已签收';
@@ -1373,9 +1374,29 @@ export function startProactiveWatcher() {
   setInterval(tick, PROACTIVE_WATCH_INTERVAL_MS).unref();
 }
 
-export async function extractRemindersFromChat(userText, assistantText, nowIso) {
-  const active = (await listReminders()).filter((r) => r.status === 'active').slice(0, 12);
-  const existingLines = active.map((r) => `- ${r.title} (${new Date(r.dueAt).toISOString()})`).join('\n');
+export async function extractRemindersFromChat(userText, assistantText, nowIso, options = {}) {
+  const skipReminders = Boolean(options?.skipReminders);
+  const skipPlans = Boolean(options?.skipPlans);
+  const skipPickups = Boolean(options?.skipPickups);
+  if (skipReminders && skipPlans && skipPickups) {
+    return { reminders: [], plans: [], shipments: [] };
+  }
+
+  const [allRem, allPlans, allShipments] = await Promise.all([
+    listReminders(),
+    listPlans().catch(() => []),
+    listShipments().catch(() => []),
+  ]);
+  const activeRem = allRem.filter((r) => r.status === 'active').slice(0, 12);
+  const activePlans = allPlans.filter((p) => p.status === 'active').slice(0, 12);
+  const activeShipments = allShipments.filter((s) => s.status !== 'signed').slice(0, 12);
+
+  const existingRemLines = activeRem.map((r) => `- ${r.title} (${new Date(r.dueAt).toISOString()})`).join('\n');
+  const existingPlanLines = activePlans.map((p) => `- ${p.title}${p.timeframe ? ` [${p.timeframe}]` : ''}`).join('\n');
+  const existingShipLines = activeShipments
+    .map((s) => `- ${s.pickupCode ? `取件码 ${s.pickupCode}` : s.trackingNo} ${s.label || s.carrierName || ''}`.trim())
+    .join('\n');
+
   const nowStr = nowIso || new Date().toISOString();
   const bjNow = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
@@ -1385,56 +1406,111 @@ export async function extractRemindersFromChat(userText, assistantText, nowIso) 
   }).format(new Date());
 
   const prompt = [
-    '你是一个日程与生活关怀提醒提取器。请判断下面这段对话中，用户是否提到了**明确的未来日程、约定、待办截止日、账单还款、行程、考试、面试、体检、生日、纪念日，或希望定期提醒的生活习惯（如每天提醒早睡、喝水、吃药、看天气、每周开会、每月还房租等）**。',
+    '你是一个日程提醒、近期计划与快递取件提取器。请从下面对话中提取：',
+    !skipReminders ? '1) items（日程提醒）：有明确未来时间/截止日/周期的提醒事项。' : '',
+    !skipPlans ? '2) plans（近期计划）：用户表达的近期想做的事、阶段计划或明确要求加入「近期计划」的事项（无需精确时刻，可有 timeframe 如"本周"/"周末"/"月底"）。' : '',
+    !skipPickups ? '3) pickups（快递/取件/取餐）：用户明确提供运单号、取件码、取餐码，或明确要求记录/添加一个快递包裹时提取。如果用户只是在询问/查询已有快递，绝不要输出到 pickups。' : '',
     `当前北京时间：${bjNow}（ISO: ${nowStr}）`,
-    existingLines ? `已登记的提醒（不要重复输出）：\n${existingLines}` : '',
+    !skipReminders && existingRemLines ? `已登记的提醒（不要重复输出）：\n${existingRemLines}` : '',
+    !skipPlans && existingPlanLines ? `已登记的近期计划（不要重复输出）：\n${existingPlanLines}` : '',
+    !skipPickups && existingShipLines ? `已登记的在途/待取快递（不要重复输出）：\n${existingShipLines}` : '',
     '',
     `用户说：${String(userText || '').slice(0, 600)}`,
     `助手回复：${String(assistantText || '').slice(0, 600)}`,
     '',
     '只输出严格 JSON，不要包含任何解释或 markdown 代码块：',
-    '{"items":[{"title":"简短标题","dueAtIso":"YYYY-MM-DDTHH:mm:00+08:00","leadMinutes":[1440,60,15],"note":"简短备注","urgent":false,"repeat":"none","category":"schedule"}]}',
-    '字段说明：repeat 可选 none|daily|weekdays|weekends|weekly|monthly；category 可选 schedule|weather|sleep|parcel|health|bill|travel|habit|other。',
-    '规则：如果没有值得在未来提醒的事项，或时间已经过去（非重复提醒），或只是泛泛闲聊，输出 {"items":[]}。',
+    '{"items":[{"title":"简短标题","dueAtIso":"YYYY-MM-DDTHH:mm:00+08:00","leadMinutes":[1440,60,15],"note":"简短备注","urgent":false,"repeat":"none","category":"schedule"}],"plans":[{"title":"简短计划","timeframe":"本周","note":"可选备注","priority":"normal"}],"pickups":[{"kind":"parcel","trackingNo":"","pickupCode":"","carrierName":"","station":"","deadline":"","label":"","note":""}]}',
+    '字段说明：repeat 可选 none|daily|weekdays|weekends|weekly|monthly；category 可选 schedule|weather|sleep|parcel|health|bill|travel|habit|other；priority 可选 normal|high；kind 可选 parcel|locker|food|shipment。',
+    '规则：某类没有可提取内容时输出空数组 []；如果是泛泛闲聊或查询，全部输出空数组。',
   ].filter(Boolean).join('\n');
 
   const raw = await callOpenClaw(prompt, `cca-proactive-extract-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, 60_000);
   const cleaned = String(raw || '').replace(/```json\s*/gi, '').replace(/```/g, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
-  if (start === -1 || end <= start) return [];
+  if (start === -1 || end <= start) return { reminders: [], plans: [], shipments: [] };
   let parsed;
   try {
     parsed = JSON.parse(cleaned.slice(start, end + 1));
   } catch {
-    return [];
+    return { reminders: [], plans: [], shipments: [] };
   }
-  const items = Array.isArray(parsed?.items) ? parsed.items : [];
+
   const now = Date.now();
   const added = [];
-  for (const it of items.slice(0, 4)) {
-    let dueMs = parseDueAtMs(it?.dueAtIso || it?.dueAt);
-    const repeat = REMINDER_REPEATS.has(String(it?.repeat || '').toLowerCase()) ? String(it.repeat).toLowerCase() : 'none';
-    if (!it?.title || Number.isNaN(dueMs)) continue;
-    if (repeat !== 'none' && dueMs <= now + 5 * 60_000) {
-      dueMs = computeNextRepeatDueAt(dueMs, repeat, now);
+  if (!skipReminders) {
+    const items = Array.isArray(parsed?.items) ? parsed.items : [];
+    for (const it of items.slice(0, 4)) {
+      let dueMs = parseDueAtMs(it?.dueAtIso || it?.dueAt);
+      const repeat = REMINDER_REPEATS.has(String(it?.repeat || '').toLowerCase()) ? String(it.repeat).toLowerCase() : 'none';
+      if (!it?.title || Number.isNaN(dueMs)) continue;
+      if (repeat !== 'none' && dueMs <= now + 5 * 60_000) {
+        dueMs = computeNextRepeatDueAt(dueMs, repeat, now);
+      }
+      if (dueMs <= now + 5 * 60_000) continue;
+      try {
+        const { item, created } = await upsertReminder({
+          title: it.title,
+          dueAt: dueMs,
+          leadMinutes: it.leadMinutes,
+          source: 'chat',
+          category: it.category,
+          repeat,
+          note: it.note,
+          urgent: Boolean(it.urgent),
+        });
+        if (created) added.push(item);
+      } catch {}
     }
-    if (dueMs <= now + 5 * 60_000) continue;
-    try {
-      const { item, created } = await upsertReminder({
-        title: it.title,
-        dueAt: dueMs,
-        leadMinutes: it.leadMinutes,
-        source: 'chat',
-        category: it.category,
-        repeat,
-        note: it.note,
-        urgent: Boolean(it.urgent),
-      });
-      if (created) added.push(item);
-    } catch {}
   }
-  return added;
+
+  const addedPlans = [];
+  if (!skipPlans) {
+    const rawPlans = Array.isArray(parsed?.plans) ? parsed.plans : [];
+    for (const p of rawPlans.slice(0, 4)) {
+      const title = String(p?.title || '').trim();
+      if (!title) continue;
+      try {
+        const { item, created } = await upsertPlan({
+          title,
+          timeframe: p?.timeframe,
+          note: p?.note,
+          priority: p?.priority === 'high' ? 'high' : 'normal',
+          source: 'chat',
+        });
+        if (created) addedPlans.push(item);
+      } catch {}
+    }
+  }
+
+  const addedShipments = [];
+  if (!skipPickups) {
+    const rawPickups = Array.isArray(parsed?.pickups) ? parsed.pickups : [];
+    for (const pk of rawPickups.slice(0, 4)) {
+      const hasAny = Boolean(
+        String(pk?.trackingNo || '').trim() ||
+        String(pk?.pickupCode || '').trim() ||
+        String(pk?.label || '').trim()
+      );
+      if (!hasAny) continue;
+      try {
+        const { item, created } = await upsertShipment({
+          kind: pk?.kind,
+          trackingNo: pk?.trackingNo,
+          pickupCode: pk?.pickupCode,
+          carrierName: pk?.carrierName,
+          station: pk?.station,
+          deadline: pk?.deadline,
+          label: pk?.label,
+          note: pk?.note,
+          source: 'chat',
+        });
+        if (created) addedShipments.push(item);
+      } catch {}
+    }
+  }
+
+  return { reminders: added, plans: addedPlans, shipments: addedShipments };
 }
 
 const bgQueue = [];

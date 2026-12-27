@@ -30,7 +30,9 @@ import {
   buildUploadPreviewUrl,
   completeReminder,
   connectHubStream,
+  createPlan,
   createTask,
+  deletePlan,
   deleteReminder,
   extractChatReminders,
   fetchApprovals,
@@ -40,6 +42,7 @@ import {
   fetchInbox,
   fetchLatestApp,
   fetchModels,
+  fetchPlans,
   fetchProactiveConfig,
   fetchReminders,
   fetchShipments,
@@ -57,6 +60,7 @@ import {
   setDefaultModel,
   syncCalendarContext,
   syncLocationContext,
+  togglePlan,
   triggerProactiveScene,
   uploadAttachment,
 } from './services/hub';
@@ -90,6 +94,7 @@ import type {
   NowPlayingInfo,
   PermissionsStatus,
   PhoneLocation,
+  PlanItem,
   ProactiveConfig,
   ProactiveReminder,
   ProactiveSceneId,
@@ -110,6 +115,7 @@ import { TasksView } from './components/TasksView';
 import { ApprovalsView } from './components/ApprovalsView';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { ProfileSheet } from './components/ProfileSheet';
+import { getActiveMcpServices } from './components/ConnectorConfigPanel';
 import { ModelPickerSheet } from './components/ModelPickerSheet';
 import { CompanionOrb } from './components/CompanionOrb';
 import { FloatingCompanion } from './components/FloatingCompanion';
@@ -339,6 +345,9 @@ export function App() {
   const [events, setEvents] = useState<CapturedEvent[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
   const [reminders, setReminders] = useState<ProactiveReminder[]>([]);
+  const [plans, setPlans] = useState<PlanItem[]>(() =>
+    loadJson<PlanItem[]>(STORAGE_KEYS.plans, [])
+  );
   const [proactiveConfig, setProactiveConfig] = useState<ProactiveConfig>(DEFAULT_PROACTIVE_CONFIG);
   const [proactiveStatus, setProactiveStatus] = useState<ProactiveStatus | null>(null);
   const [pendingShare, setPendingShare] = useState<SharedItem | null>(null);
@@ -433,6 +442,10 @@ export function App() {
   calendarRef.current = calendarEvents;
   const remindersRef = useRef(reminders);
   remindersRef.current = reminders;
+  const plansRef = useRef(plans);
+  plansRef.current = plans;
+  const shipmentsRef = useRef(shipments);
+  shipmentsRef.current = shipments;
   const permissionsRef = useRef(permissions);
   permissionsRef.current = permissions;
   const cloudConnectorsRef = useRef(cloudConnectors);
@@ -497,6 +510,11 @@ export function App() {
   }, [sideChats]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.builtinPlugins, JSON.stringify(builtinPlugins)); }, [builtinPlugins]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.collectedPickups, JSON.stringify(collectedPickups)); }, [collectedPickups]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.plans, JSON.stringify(plans.slice(0, 100)));
+    } catch {}
+  }, [plans]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.shareHistory, JSON.stringify(shareHistory.slice(0, 40))); }, [shareHistory]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.actionLogs, JSON.stringify(actionLogs.slice(0, 40))); }, [actionLogs]);
   useEffect(() => {
@@ -536,6 +554,13 @@ export function App() {
     try {
       const res = await fetchReminders(settingsRef.current);
       setReminders(res.reminders);
+    } catch {}
+  }, []);
+
+  const refreshPlans = useCallback(async () => {
+    try {
+      const res = await fetchPlans(settingsRef.current);
+      if (Array.isArray(res.plans)) setPlans(res.plans);
     } catch {}
   }, []);
 
@@ -822,6 +847,7 @@ export function App() {
     loadShipments();
     refreshModels();
     refreshReminders();
+    refreshPlans();
     refreshProactiveConfig();
     syncLocationPassively();
     checkForUpdate(false);
@@ -833,6 +859,7 @@ export function App() {
         refreshApprovals();
         refreshBriefings();
         refreshReminders();
+        refreshPlans();
         pollInbox();
       }
     }, 15_000);
@@ -843,6 +870,8 @@ export function App() {
         refreshApprovals();
         refreshConnectors();
         refreshReminders();
+        refreshPlans();
+        loadShipments();
         refreshProactiveConfig();
         syncLocationPassively();
         refreshInbox();
@@ -858,6 +887,7 @@ export function App() {
     };
   }, [
     checkForUpdate,
+    loadShipments,
     pollInbox,
     refreshApprovals,
     refreshBriefings,
@@ -866,6 +896,7 @@ export function App() {
     refreshInbox,
     refreshModels,
     refreshPermissions,
+    refreshPlans,
     refreshProactiveConfig,
     refreshReminders,
     refreshTasks,
@@ -882,6 +913,7 @@ export function App() {
     loadShipments();
     refreshModels();
     refreshReminders();
+    refreshPlans();
     refreshProactiveConfig();
     checkForUpdate(false);
   }, [
@@ -893,6 +925,7 @@ export function App() {
     refreshBriefings,
     loadShipments,
     refreshModels,
+    refreshPlans,
     refreshReminders,
     refreshProactiveConfig,
     checkForUpdate,
@@ -937,6 +970,9 @@ export function App() {
             refreshReminders();
             emitHostPluginEvent({ event: 'reminders', payload: data });
             break;
+          case 'plans.changed':
+            refreshPlans();
+            break;
           case 'tasks.changed':
             refreshTasks();
             emitHostPluginEvent({ event: 'tasks', payload: data });
@@ -971,6 +1007,7 @@ export function App() {
     emitHostPluginEvent,
     loadShipments,
     refreshConnectors,
+    refreshPlans,
     refreshProactiveConfig,
     refreshReminders,
     refreshTasks,
@@ -1049,6 +1086,16 @@ export function App() {
     const connQueryRe = /(飞书|feishu|lark|工作日程|公司日程|飞书任务|github|\bpr\b|pull request|\bci\b|actions|workflow|仓库|issue|rss|rsshub|订阅|公众号|更新|博客|论文|steam|打折|特惠|愿望单|史低|快递|物流|单号|包裹|发货|派送|驿站|顺丰|菜鸟|丰巢|天气|下雨|降雨|气温|空气|PM2\.?5|穿衣)/i;
     const needsConnCtx = Boolean(trimmed) && connQueryRe.test(trimmed);
     const needsMusicCtx = Boolean(trimmed) && /(在听|这首歌|播放|切歌|上一首|下一首|暂停|网易云|音乐)/i.test(trimmed);
+    const activeMcpServices = getActiveMcpServices(cloudConnectorsRef.current);
+    const hasRideOrFoodMcp = activeMcpServices.some((s) =>
+      s.id === 'amap-ride' || s.id === 'didi-ride' || s.id === 'luckin-mcp' || s.id === 'mcd-mcp'
+    );
+    const needsMcpLocation =
+      Boolean(trimmed) &&
+      !needsAmap &&
+      hasRideOrFoodMcp &&
+      permissionsRef.current.location &&
+      /(打车|叫车|网约车|滴滴|高德打车|瑞幸|咖啡|麦当劳|麦乐送|附近门店|最近的店)/i.test(trimmed);
     const now = Date.now();
     const userMsg: ChatMessage = {
       id: `u-${now}`,
@@ -1120,7 +1167,10 @@ export function App() {
       events: eventsRef.current,
       calendarEvents: calendarRef.current,
       reminders: remindersRef.current,
+      plans: plansRef.current,
+      shipments: shipmentsRef.current,
       permissions: permissionsRef.current,
+      ...(activeMcpServices.length > 0 ? { activeMcpServices } : {}),
     };
 
     const sideThread = isSide && sideId
@@ -1256,6 +1306,8 @@ export function App() {
             const { cleanText, actions } = parseCcaActions(acc);
             const autoExecuted: string[] = [];
             let hasTrackAction = false;
+            let hasPlanAction = false;
+            let hasPickupAction = false;
             actions.forEach((act, idx) => {
               if (act.type === 'remind_track') {
                 hasTrackAction = true;
@@ -1266,6 +1318,69 @@ export function App() {
                     showToast(msg);
                   })
                   .catch(() => {});
+              } else if (act.type === 'plan_add') {
+                hasPlanAction = true;
+                autoExecuted.push(String(idx));
+                executeCcaAction(act, settingsRef.current)
+                  .then((msg) => {
+                    refreshPlans();
+                    showToast(msg);
+                  })
+                  .catch(() => {
+                    const t = (act.title || '').trim();
+                    if (!t) return;
+                    const nowTs = Date.now();
+                    setPlans((prev) => [
+                      {
+                        id: `plan-local-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
+                        title: t,
+                        timeframe: act.timeframe,
+                        note: act.note,
+                        priority: act.priority || 'normal',
+                        status: 'active',
+                        source: 'chat',
+                        createdAt: nowTs,
+                        updatedAt: nowTs,
+                      },
+                      ...prev,
+                    ]);
+                    showToast(`已加入近期计划：「${t}」`);
+                  });
+              } else if (act.type === 'plan_complete') {
+                hasPlanAction = true;
+                autoExecuted.push(String(idx));
+                executeCcaAction(act, settingsRef.current)
+                  .then((msg) => {
+                    refreshPlans();
+                    showToast(msg);
+                  })
+                  .catch(() => {
+                    const key = (act.id || act.title || '').trim().toLowerCase();
+                    if (!key) return;
+                    setPlans((prev) =>
+                      prev.map((p) =>
+                        p.id === act.id || p.title.trim().toLowerCase() === key
+                          ? { ...p, status: 'done', completedAt: Date.now(), updatedAt: Date.now() }
+                          : p
+                      )
+                    );
+                    showToast(`已完成近期计划：「${act.title}」`);
+                  });
+              } else if (act.type === 'pickup_add') {
+                hasPickupAction = true;
+                autoExecuted.push(String(idx));
+                executeCcaAction(act, settingsRef.current)
+                  .then((msg) => {
+                    if (act.pickupCode) {
+                      const codeKey = `PICKUP-${act.pickupCode.trim().toUpperCase()}`;
+                      setCollectedPickups((prev) => prev.filter((x) => x !== codeKey));
+                    }
+                    loadShipments();
+                    showToast(msg);
+                  })
+                  .catch((err) => {
+                    showToast(err instanceof Error ? err.message : '添加快递失败');
+                  });
               } else if (act.type === 'alarm') {
                 autoExecuted.push(String(idx));
                 executeCcaAction(act, settingsRef.current)
@@ -1322,12 +1437,34 @@ export function App() {
             syncPluginsNow();
 
             const timeHintRe = /明天|后天|大后天|下周|这周|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|\d{1,2}[:点时]|每天|每周|每月|工作日|周末|早睡|天气|喝水|吃药|取快递|提醒我|记得|别忘|截止|面试|开会|体检|复查|还款|交房租|航班|高铁|火车|预约|生日|纪念日/;
-            if (trimmed && !hasTrackAction && settingsRef.current.proactiveChatReminders && timeHintRe.test(trimmed)) {
-              extractChatReminders(settingsRef.current, trimmed, cleanText)
+            const planHintRe = /计划|打算|准备|安排|想做|目标|近期|这周|本周|周末|下周|加到计划|记一下计划/;
+            const pickupHintRe = /快递|取件码|取餐码|取茶码|包裹|运单|单号|驿站|菜鸟|丰巢|驿小哥|顺丰|中通|圆通|申通|韵达|极兔|京东物流|加到快递|记个快递/;
+            const needRem = !hasTrackAction && settingsRef.current.proactiveChatReminders && timeHintRe.test(trimmed);
+            const needPlan = !hasPlanAction && planHintRe.test(trimmed);
+            const needPickup = !hasPickupAction && pickupHintRe.test(trimmed);
+            if (trimmed && (needRem || needPlan || needPickup)) {
+              extractChatReminders(settingsRef.current, trimmed, cleanText, {
+                skipReminders: !needRem,
+                skipPlans: !needPlan,
+                skipPickups: !needPickup,
+              })
                 .then((res) => {
                   if (res.added && res.added.length > 0) {
                     refreshReminders();
                     showToast(`已记住「${res.added[0].title}」，临近前会提醒你`);
+                  }
+                  if (res.addedPlans && res.addedPlans.length > 0) {
+                    refreshPlans();
+                    showToast(`已加入近期计划：「${res.addedPlans[0].title}」`);
+                  }
+                  if (res.addedShipments && res.addedShipments.length > 0) {
+                    loadShipments();
+                    const s = res.addedShipments[0];
+                    showToast(
+                      s.pickupCode
+                        ? `已添加取件码 ${s.pickupCode}`
+                        : `已添加快递：${s.label || s.carrierName || s.trackingNo}`
+                    );
                   }
                 })
                 .catch(() => {});
@@ -1472,6 +1609,15 @@ export function App() {
         }
       }
 
+      if (needsMcpLocation && !finalLocation) {
+        try {
+          const loc = await ccaBridge
+            .getCurrentLocation({ timeoutMs: 3500, maxAgeMs: 180_000 })
+            .catch(() => null);
+          if (loc?.ok) finalLocation = loc;
+        } catch {}
+      }
+
       if (needsMusicCtx) {
         try {
           const np = await ccaBridge.getNowPlaying();
@@ -1506,12 +1652,12 @@ export function App() {
       startChatStream(finalLinks, finalAttachments, finalAmap, finalLocation, finalNowPlaying, finalConnSections);
     };
 
-    if (rawAttachments.length > 0 || detectedUrls.length > 0 || needsAmap || needsConnCtx || needsMusicCtx) {
+    if (rawAttachments.length > 0 || detectedUrls.length > 0 || needsAmap || needsMcpLocation || needsConnCtx || needsMusicCtx) {
       void prepareAndStream();
     } else {
       startChatStream();
     }
-  }, [navigateTab, refreshReminders, showToast, syncPluginsNow, syncStreamingThreads, updateThreadMessages]);
+  }, [loadShipments, navigateTab, refreshPlans, refreshReminders, showToast, syncPluginsNow, syncStreamingThreads, updateThreadMessages]);
 
   const handleClearMessages = useCallback((sideId: string | null) => {
     if (sideId) {
@@ -2310,6 +2456,55 @@ export function App() {
                   await deleteReminder(settingsRef.current, id).catch(() => {});
                   showToast('已删除提醒');
                 }}
+                plans={plans}
+                onAddPlan={async (payload) => {
+                  const title = payload.title.trim();
+                  if (!title) return;
+                  try {
+                    await createPlan(settingsRef.current, { ...payload, title, source: 'manual' });
+                    await refreshPlans();
+                    showToast(`已加入计划：「${title}」`);
+                  } catch {
+                    const nowTs = Date.now();
+                    setPlans((prev) => [
+                      {
+                        id: `plan-local-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
+                        title,
+                        timeframe: payload.timeframe,
+                        note: payload.note,
+                        priority: 'normal',
+                        status: 'active',
+                        source: 'manual',
+                        createdAt: nowTs,
+                        updatedAt: nowTs,
+                      },
+                      ...prev,
+                    ]);
+                    showToast(`已加入计划：「${title}」`);
+                  }
+                }}
+                onTogglePlan={async (id, nextStatus) => {
+                  const nowTs = Date.now();
+                  setPlans((prev) =>
+                    prev.map((p) =>
+                      p.id === id
+                        ? {
+                            ...p,
+                            status: nextStatus,
+                            updatedAt: nowTs,
+                            ...(nextStatus === 'done' ? { completedAt: nowTs } : { completedAt: undefined }),
+                          }
+                        : p
+                    )
+                  );
+                  await togglePlan(settingsRef.current, id, nextStatus).catch(() => {});
+                  showToast(nextStatus === 'done' ? '计划已完成，干得漂亮' : '已放回近期计划');
+                }}
+                onDeletePlan={async (id) => {
+                  setPlans((prev) => prev.filter((p) => p.id !== id));
+                  await deletePlan(settingsRef.current, id).catch(() => {});
+                  showToast('已删除计划');
+                }}
                 builtinPlugins={builtinPlugins}
                 collectedPickups={collectedPickups}
                 shipments={shipments}
@@ -2319,13 +2514,24 @@ export function App() {
                     await loadShipments();
                   } catch {}
                 }}
-                onAddShipment={async (trackingNo, label) => {
+                onAddShipment={async (payload) => {
                   try {
-                    const res = await addShipment(settingsRef.current, { trackingNo, label });
+                    const res = await addShipment(settingsRef.current, { ...payload, source: 'manual' });
+                    if (res.item?.id || res.item?.trackingNo) {
+                      setCollectedPickups((prev) =>
+                        prev.filter((x) => x !== res.item.id && x !== res.item.trackingNo)
+                      );
+                    }
                     await loadShipments();
-                    showToast(res.item?.latestTrace ? `已添加：${res.item.statusLabel}` : `已开始追踪 ${trackingNo}`);
+                    showToast(
+                      res.item?.pickupCode
+                        ? `已添加取件码 ${res.item.pickupCode}`
+                        : res.item?.latestTrace
+                          ? `已添加：${res.item.statusLabel}`
+                          : `已添加 ${res.item?.label || res.item?.trackingNo}`
+                    );
                   } catch (err) {
-                    showToast(err instanceof Error ? err.message : '添加单号失败');
+                    showToast(err instanceof Error ? err.message : '添加失败');
                   }
                 }}
                 onMarkPickupCollected={(id, code) => {

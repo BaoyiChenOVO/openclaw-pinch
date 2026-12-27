@@ -14,6 +14,7 @@ import { collectConnectorBriefingDigests } from './connectors-hub.mjs';
 import { createInboxItem, isWeChatOrNoLlmEvent, readRecentEvents } from './inbox.mjs';
 import { callOpenClaw, runOpenClawCli } from './openclaw.mjs';
 import { listReminders, readCalendarContext } from './proactive.mjs';
+import { listPlans } from './plans.mjs';
 import { listTasks } from './tasks.mjs';
 import {
   formatShanghaiHHMM,
@@ -127,10 +128,11 @@ export async function runBriefing(kind = 'manual', push = true) {
       parts.push(`【后台任务】\n${recent || '暂无进行中或近期任务'}`);
     }
     if (cfg.includeEvents) {
-      const [events, cal, reminders] = await Promise.all([
+      const [events, cal, reminders, plans] = await Promise.all([
         readRecentEvents(15),
         readCalendarContext(),
         listReminders(),
+        listPlans().catch(() => []),
       ]);
       const lines = events
         .filter((e) => !isWeChatOrNoLlmEvent(e))
@@ -152,6 +154,13 @@ export async function runBriefing(kind = 'manual', push = true) {
         .map((r) => `- ${formatShanghaiMonthDay(r.dueAt)} ${formatShanghaiHHMM(r.dueAt)} ${r.title}`)
         .join('\n');
       if (activeRem) parts.push(`【近期惦记事项】\n${activeRem}`);
+
+      const activePlans = plans
+        .filter((p) => p.status === 'active')
+        .slice(0, 6)
+        .map((p) => `- ${p.timeframe ? `[${p.timeframe}] ` : ''}${p.title}`)
+        .join('\n');
+      if (activePlans) parts.push(`【近期计划】\n${activePlans}`);
     }
 
     const connectorDigests = await collectConnectorBriefingDigests().catch(() => []);
