@@ -144,6 +144,11 @@ import { testFeishu, getFeishuSummary, sendFeishuWebhook } from '../connectors/f
 import { queryKuaidi100, testExpress } from '../connectors/express.mjs';
 import { fetchGitHubDigest, fetchRssDigest, fetchSteamDigest, testGitHub, testRss, testSteam } from '../connectors/feeds.mjs';
 import { curlFetchOnce, fetchUrlSmart, resolveSingleLink } from '../lib/link-reader.mjs';
+import {
+  decideNextPhoneStep,
+  listPhoneAgentSessions,
+  recordPhoneAgentEvent,
+} from '../lib/phone-agent.mjs';
 
 export async function handleRequest(req, res) {
   setCors(req, res);
@@ -1881,6 +1886,27 @@ export async function handleRequest(req, res) {
       await writeJsonAtomic(CONNECTORS_PATH, { items });
       broadcastSse('connectors.changed', { count: items.length, at: Date.now() });
       sendJson(res, 200, { ok: true, items });
+      return;
+    }
+
+    // Phone Agent (Android Accessibility GUI Order Assistant)
+    if (req.method === 'POST' && pathname === '/api/phone-agent/step') {
+      const body = await readJsonBody(req, MAX_UPLOAD_BODY_BYTES);
+      const modelOverride = String(req.headers['x-openclaw-model'] || '').trim();
+      const result = await decideNextPhoneStep(body, { modelOverride });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/phone-agent/event') {
+      const body = await readJsonBody(req);
+      const session = recordPhoneAgentEvent(body);
+      sendJson(res, 200, { ok: true, session });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/phone-agent/sessions') {
+      sendJson(res, 200, { ok: true, sessions: listPhoneAgentSessions() });
       return;
     }
 

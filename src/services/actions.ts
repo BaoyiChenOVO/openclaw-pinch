@@ -178,12 +178,20 @@ export function describeCcaAction(action: CcaAction): {
         buttonLabel: action.action === 'open_netease' ? '打开网易云' : '执行',
       };
     }
+    case 'phone_order': {
+      const summary = [action.store, action.item, action.specs].filter(Boolean).join(' · ');
+      return {
+        title: action.label || `代点单 · ${action.brand}`,
+        detail: action.detail || `${summary || action.item} · 结算页交由你付款`,
+        buttonLabel: '开始代点单',
+      };
+    }
   }
 }
 
 export async function executeCcaAction(
   action: CcaAction,
-  settings?: Pick<CcaSettings, 'hubUrl' | 'token'>,
+  settings?: Pick<CcaSettings, 'hubUrl' | 'token' | 'selectedModel'>,
   options?: { openUi?: boolean }
 ): Promise<string> {
   switch (action.type) {
@@ -341,6 +349,37 @@ export async function executeCcaAction(
       const res = await ccaBridge.controlMedia({ action: action.action });
       if (!res.ok) throw new Error(res.error || '无法控制播放');
       return '已执行媒体控制';
+    }
+    case 'phone_order': {
+      const status = await ccaBridge.isAccessibilityEnabled();
+      if (!status.running) {
+        await ccaBridge.openAccessibilitySettings().catch(() => {});
+        if (!status.enabled) {
+          throw new Error('请先开启「CCA 代操作助手」无障碍服务（小米/OPPO 侧载安装需先在应用信息里允许受限设置）');
+        }
+        throw new Error('无障碍服务未就绪，请在系统设置中重新开关「CCA 代操作助手」');
+      }
+      const res = await ccaBridge.startPhoneAgent({
+        hubUrl: (settings?.hubUrl || '').trim(),
+        token: (settings?.token || '').trim(),
+        modelOverride: settings?.selectedModel?.trim() || undefined,
+        brand: action.brand,
+        store: action.store,
+        item: action.item,
+        specs: action.specs,
+        channel: action.channel || 'auto',
+        miniProgramName: action.miniProgramName || action.brand,
+        appPackage: action.appPackage,
+        deepLinkUrl: action.deepLinkUrl,
+        maxSteps: action.maxSteps,
+      });
+      if (!res.ok) {
+        if (res.needsAccessibility) {
+          await ccaBridge.openAccessibilitySettings().catch(() => {});
+        }
+        throw new Error(res.message || '无法启动代点单');
+      }
+      return `已开始代点「${action.brand}」，到达结算页会停下交由你付款`;
     }
   }
 }

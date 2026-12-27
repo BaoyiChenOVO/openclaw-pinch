@@ -372,6 +372,7 @@ export function App() {
     calendarWrite: false,
     exactAlarm: false,
     location: false,
+    accessibility: false,
   });
 
   const activeStreamsRef = useRef<
@@ -837,6 +838,7 @@ export function App() {
     }, 15_000);
     const onVis = () => {
       if (document.visibilityState === 'visible') {
+        refreshPermissions();
         refreshTasks();
         refreshApprovals();
         refreshConnectors();
@@ -863,6 +865,7 @@ export function App() {
     refreshConnectors,
     refreshInbox,
     refreshModels,
+    refreshPermissions,
     refreshProactiveConfig,
     refreshReminders,
     refreshTasks,
@@ -1698,6 +1701,27 @@ export function App() {
       await register(ccaBridge.addListener('shareReceived', (item) => handleIncomingShareRef.current(item)));
       await register(ccaBridge.addListener('notificationAction', (log) => setActionLogs((prev) => [log, ...prev].slice(0, 40))));
       await register(ccaBridge.addListener('hubInbox', (item) => deliverProactiveItemsToChat([item])));
+      await register(
+        ccaBridge.addListener('phoneAgentStatus', (ev) => {
+          if (!ev?.state) return;
+          if (
+            ev.state === 'handoff_payment' ||
+            ev.state === 'done' ||
+            ev.state === 'need_user' ||
+            ev.state === 'stopped' ||
+            ev.state === 'error'
+          ) {
+            showToast(
+              ev.statusText ||
+                (ev.state === 'handoff_payment'
+                  ? '已到付款页，请核对后亲自付款'
+                  : ev.state === 'done'
+                    ? '代点单已完成'
+                    : '已停止代点单')
+            );
+          }
+        })
+      );
       await register(ccaBridge.addListener('updateProgress', (ev) => setUpdateProgress(ev)));
       await register(
         ccaBridge.addListener('backPressed', () => {

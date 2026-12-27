@@ -148,6 +148,13 @@ public class CcaBridgePlugin extends Plugin {
         }
     }
 
+    public static void emitPhoneAgentStatus(JSONObject status) {
+        CcaBridgePlugin plugin = INSTANCE.get();
+        if (plugin != null) {
+            plugin.notifyListeners("phoneAgentStatus", toJSObject(status), true);
+        }
+    }
+
     // ------------------------------------------------------------------
     // OpenClaw Native HTTP & SSE Stream
     // ------------------------------------------------------------------
@@ -376,6 +383,8 @@ public class CcaBridgePlugin extends Plugin {
             exact = am != null && am.canScheduleExactAlarms();
         }
         boolean location = hasLocationPermission(ctx);
+        boolean accessibility = CcaAccessibilityService.isRunning()
+            || CcaAccessibilityService.isEnabledInSettings(ctx);
 
         JSObject ret = new JSObject();
         ret.put("native", true);
@@ -387,6 +396,7 @@ public class CcaBridgePlugin extends Plugin {
         ret.put("calendarWrite", calWrite);
         ret.put("exactAlarm", exact);
         ret.put("location", location);
+        ret.put("accessibility", accessibility);
         call.resolve(ret);
     }
 
@@ -761,6 +771,67 @@ public class CcaBridgePlugin extends Plugin {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void isAccessibilityEnabled(PluginCall call) {
+        Context ctx = getContext();
+        boolean running = CcaAccessibilityService.isRunning();
+        boolean enabled = running || CcaAccessibilityService.isEnabledInSettings(ctx);
+        JSObject ret = new JSObject();
+        ret.put("enabled", enabled);
+        ret.put("running", running);
+        ret.put("androidVersion", Build.VERSION.SDK_INT);
+        ret.put("supportsScreenshot", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openAccessibilitySettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startPhoneAgent(PluginCall call) {
+        CcaAccessibilityService svc = CcaAccessibilityService.getInstance();
+        if (svc == null || svc.getRunner() == null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("needsAccessibility", true);
+            ret.put("message", "请先在系统无障碍中开启「CCA 代操作助手」");
+            call.resolve(ret);
+            return;
+        }
+        JSObject data = call.getData();
+        JSONObject params = data != null ? data : new JSONObject();
+        JSONObject result = svc.getRunner().start(params);
+        call.resolve(toJSObject(result));
+    }
+
+    @PluginMethod
+    public void stopPhoneAgent(PluginCall call) {
+        CcaAccessibilityService svc = CcaAccessibilityService.getInstance();
+        if (svc != null && svc.getRunner() != null) {
+            svc.getRunner().stop(call.getString("reason", "已手动停止接管"));
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getPhoneAgentState(PluginCall call) {
+        CcaAccessibilityService svc = CcaAccessibilityService.getInstance();
+        if (svc == null || svc.getRunner() == null) {
+            JSObject ret = new JSObject();
+            ret.put("active", false);
+            call.resolve(ret);
+            return;
+        }
+        call.resolve(toJSObject(svc.getRunner().getStateJson()));
     }
 
     @PluginMethod

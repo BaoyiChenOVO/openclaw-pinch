@@ -129,7 +129,50 @@ export type CcaAction =
       query?: string;
       label?: string;
       detail?: string;
+    }
+  | {
+      type: 'phone_order';
+      brand: string;
+      store?: string;
+      item: string;
+      specs?: string;
+      channel?: 'auto' | 'app' | 'wechat_miniprogram';
+      miniProgramName?: string;
+      appPackage?: string;
+      deepLinkUrl?: string;
+      label?: string;
+      detail?: string;
+      maxSteps?: number;
     };
+
+export interface StartPhoneAgentOptions {
+  hubUrl: string;
+  token: string;
+  modelOverride?: string;
+  sessionId?: string;
+  brand: string;
+  store?: string;
+  item: string;
+  specs?: string;
+  channel?: 'auto' | 'app' | 'wechat_miniprogram';
+  miniProgramName?: string;
+  appPackage?: string;
+  deepLinkUrl?: string;
+  maxSteps?: number;
+}
+
+export interface PhoneAgentStatusEvent {
+  active?: boolean;
+  sessionId?: string;
+  state: 'starting' | 'running' | 'handoff_payment' | 'done' | 'need_user' | 'stopped' | 'error' | string;
+  statusText?: string;
+  reason?: string;
+  brand?: string;
+  step?: number;
+  maxSteps?: number;
+  guardrailTriggered?: boolean;
+  timestamp?: number;
+}
 
 export interface NowPlayingInfo {
   ok: boolean;
@@ -611,6 +654,7 @@ export interface PermissionsStatus {
   calendarWrite: boolean;
   exactAlarm: boolean;
   location: boolean;
+  accessibility: boolean;
 }
 
 export interface CustomPluginItem {

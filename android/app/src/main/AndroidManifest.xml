@@ -104,6 +104,25 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="luckincoffee" />
+        </intent>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.lucky.luckyclient" />
+        <package android:name="com.sankuai.meituan" />
+        <package android:name="com.sankuai.meituan.takeoutnew" />
+        <package android:name="me.ele" />
+        <package android:name="com.starbucks.cn" />
+        <package android:name="com.heytea.app" />
+        <package android:name="com.mcdonalds.gma.cn" />
+        <package android:name="com.yek.android.kfc.activitys" />
+        <package android:name="com.mxbc.mxsa" />
+        <package android:name="com.cotticoffee.app" />
+        <package android:name="com.naixue.app" />
+        <package android:name="com.chabaidao.app" />
+        <package android:name="com.guming.app" />
+        <package android:name="com.chagee.app" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
         <intent>
@@ -188,6 +207,20 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Phone Agent: Accessibility GUI Order Service -->
+        <service
+            android:name=".CcaAccessibilityService"
+            android:label="CCA 代操作助手"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cca_accessibility_service" />
         </service>
 
         <provider

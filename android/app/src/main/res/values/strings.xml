@@ -4,4 +4,5 @@
     <string name="title_activity_main">CCA</string>
     <string name="package_name">app.cca.companion</string>
     <string name="custom_url_scheme">app.cca.companion</string>
+    <string name="cca_accessibility_desc">用于在你主动确认后，代为在手机 App 或微信小程序中选门店与商品，到达结算/付款页自动停下交由你亲自付款。</string>
 </resources>

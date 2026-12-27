@@ -5,6 +5,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { extractFoodPickupFromText } from '../hub/connectors/express.mjs';
+import {
+  isPaymentActionBlocked,
+  parseAgentDecisionJson,
+} from '../hub/lib/phone-agent.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const TEST_TOKEN = 'test-cca-smoke-token-123456';
@@ -295,6 +299,78 @@ async function main() {
     const chunk = new TextDecoder().decode(value || new Uint8Array());
     assert.ok(chunk.includes('event:') || chunk.includes(':'), `unexpected SSE chunk: ${chunk}`);
     sseController.abort();
+
+    // 11. Phone Agent decision parser, payment guardrail & live endpoints
+    const safeLabels = ['去结算', '加入购物车', '选好了', '西铁营店'];
+    for (const label of safeLabels) {
+      const check = isPaymentActionBlocked({
+        packageName: 'com.lucky.luckyclient',
+        activityName: 'com.lucky.order.CartActivity',
+        uiNodes: [{ text: label, bounds: [100, 800, 900, 920], clickable: true }],
+        decision: { action: 'tap', x: 500, y: 860, targetText: label },
+      });
+      assert.equal(check.blocked, false, `safe action "${label}" must NOT be blocked`);
+    }
+
+    const dangerousLabels = ['去支付', '立即支付', '确认支付', '提交订单', '微信支付', '支付 ¥15.9'];
+    for (const label of dangerousLabels) {
+      const check = isPaymentActionBlocked({
+        packageName: 'com.lucky.luckyclient',
+        activityName: 'com.lucky.order.ConfirmActivity',
+        uiNodes: [{ text: label, bounds: [100, 800, 900, 920], clickable: true }],
+        decision: { action: 'tap', x: 500, y: 860, targetText: label },
+      });
+      assert.equal(check.blocked, true, `payment action "${label}" MUST be blocked`);
+    }
+
+    const parsedFenced = parseAgentDecisionJson(
+      '```json\n{"action":"tap","x":1234,"y":-5,"targetText":"去结算","statusText":"前往结算"}\n```'
+    );
+    assert.equal(parsedFenced.action, 'tap');
+    assert.equal(parsedFenced.x, 1000);
+    assert.equal(parsedFenced.y, 0);
+
+    const parsedBad = parseAgentDecisionJson('not json at all');
+    assert.equal(parsedBad.action, 'wait');
+
+    const walletScreenCheck = isPaymentActionBlocked({
+      packageName: 'com.tencent.mm',
+      activityName: 'com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI',
+      uiNodes: [],
+      decision: { action: 'tap', x: 500, y: 500 },
+    });
+    assert.equal(walletScreenCheck.blocked, true, 'WalletPayUI activity MUST be blocked');
+
+    const paStep = await req('POST', '/api/phone-agent/step', {
+      sessionId: 'smoke-pa-1',
+      brand: '瑞幸咖啡',
+      store: '西铁营店',
+      item: '小黄油拿铁',
+      packageName: 'com.tencent.mm',
+      activityName: 'com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI',
+      uiNodes: [],
+      step: 4,
+      maxSteps: 18,
+    });
+    assert.equal(paStep.status, 200);
+    assert.equal(paStep.json.decision?.action, 'handoff_payment');
+    assert.equal(paStep.json.guardrailTriggered, true);
+
+    const paEvent = await req('POST', '/api/phone-agent/event', {
+      sessionId: 'smoke-pa-2',
+      state: 'stopped',
+      statusText: '已手动停止',
+      brand: '瑞幸咖啡',
+      step: 2,
+      maxSteps: 18,
+    });
+    assert.equal(paEvent.status, 200);
+    assert.equal(paEvent.json.ok, true);
+
+    const paSessions = await req('GET', '/api/phone-agent/sessions');
+    assert.equal(paSessions.status, 200);
+    assert.ok(paSessions.json.sessions.some((s) => s.sessionId === 'smoke-pa-1'));
+    assert.ok(paSessions.json.sessions.some((s) => s.sessionId === 'smoke-pa-2'));
 
     console.log('ALL_SMOKE_TESTS_PASSED');
   } catch (err) {

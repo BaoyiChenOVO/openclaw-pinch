@@ -158,6 +158,14 @@ public class CcaHubPoller extends BroadcastReceiver {
         return prefs(ctx).getBoolean(KEY_ENABLED, false);
     }
 
+    public static String getHubBaseUrl(Context ctx) {
+        return prefs(ctx).getString(KEY_BASE_URL, "");
+    }
+
+    public static String getHubToken(Context ctx) {
+        return prefs(ctx).getString(KEY_TOKEN, "");
+    }
+
     public static void scheduleRepeating(Context ctx) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;

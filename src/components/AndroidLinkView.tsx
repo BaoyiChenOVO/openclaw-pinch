@@ -171,6 +171,34 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
 
   return (
     <div className="flex flex-col pb-4">
+      <div className="cca-card px-4 py-3 mb-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="t-heading m-0 truncate">真机代点单（无障碍）</h2>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-medium shrink-0 ${
+                permissions.accessibility
+                  ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
+                  : 'bg-[var(--surface-elevated)] text-[var(--text-muted)]'
+              }`}
+            >
+              {permissions.accessibility ? '已开启' : '未开启'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className={permissions.accessibility ? 'cca-btn-ghost py-1.5 px-2.5 shrink-0' : 'cca-btn-primary py-1.5 px-3 shrink-0'}
+            onClick={() => ccaBridge.openAccessibilitySettings()}
+          >
+            <ShieldCheck size={14} />
+            {permissions.accessibility ? '去管理' : '开启无障碍服务'}
+          </button>
+        </div>
+        <div className="t-meta leading-relaxed">
+          仅在你点击卡片「开始代点单」后短暂运行，顶部可随时停止，到达结算/付款页原生硬熔断绝不自动付款；小米/OPPO 侧载安装需先在应用信息里允许受限设置。
+        </div>
+      </div>
+
       <div className="sticky top-0 z-10 bg-[var(--bg)] pt-1 pb-3">
         <SegmentedControl
           ariaLabel="手机联动分类"

@@ -8,8 +8,10 @@ import type {
   NotificationActionLog,
   NowPlayingInfo,
   PermissionsStatus,
+  PhoneAgentStatusEvent,
   PhoneLocation,
   SharedItem,
+  StartPhoneAgentOptions,
   UpdateProgressEvent,
 } from '../types/cca';
 
@@ -67,6 +69,21 @@ export interface CcaBridgePlugin {
   }): Promise<{ ok: boolean; id?: number }>;
   isNotificationListenerEnabled(): Promise<{ enabled: boolean }>;
   openNotificationListenerSettings(): Promise<void>;
+  isAccessibilityEnabled(): Promise<{
+    enabled: boolean;
+    running: boolean;
+    androidVersion?: number;
+    supportsScreenshot?: boolean;
+  }>;
+  openAccessibilitySettings(): Promise<void>;
+  startPhoneAgent(options: StartPhoneAgentOptions): Promise<{
+    ok: boolean;
+    sessionId?: string;
+    needsAccessibility?: boolean;
+    message?: string;
+  }>;
+  stopPhoneAgent(options?: { reason?: string }): Promise<{ ok: boolean }>;
+  getPhoneAgentState(): Promise<PhoneAgentStatusEvent>;
   openExactAlarmSettings(): Promise<void>;
   openAppSettings(): Promise<void>;
 
@@ -161,6 +178,10 @@ export interface CcaBridgePlugin {
   addListener(
     eventName: 'backPressed',
     listener: (data: { at: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'phoneAgentStatus',
+    listener: (ev: PhoneAgentStatusEvent) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -280,6 +301,7 @@ export const ccaBridge: CcaBridgePlugin = isNativeAndroid
           calendarWrite: false,
           exactAlarm: false,
           location: false,
+          accessibility: false,
         };
       },
       async requestNotificationPermission() {
@@ -375,6 +397,19 @@ export const ccaBridge: CcaBridgePlugin = isNativeAndroid
         return { ok: true };
       },
       async openNotificationListenerSettings() {},
+      async isAccessibilityEnabled() {
+        return { enabled: false, running: false, supportsScreenshot: false };
+      },
+      async openAccessibilitySettings() {},
+      async startPhoneAgent() {
+        return { ok: false, message: '真机代点单仅支持安卓 App（无障碍模式）' };
+      },
+      async stopPhoneAgent() {
+        return { ok: true };
+      },
+      async getPhoneAgentState() {
+        return { active: false, state: 'stopped' };
+      },
       async openExactAlarmSettings() {},
       async openAppSettings() {},
       async scheduleNotification(options) {

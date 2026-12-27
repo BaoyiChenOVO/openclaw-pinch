@@ -24,6 +24,7 @@ import {
   Plane,
   Play,
   Plus,
+  ShoppingBag,
   Square,
   SquarePen,
   Target,
@@ -369,6 +370,8 @@ const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
                         <Car size={15} className="text-[var(--accent)] shrink-0" />
                       ) : action.type === 'media_control' ? (
                         <Music size={15} className="text-[var(--accent)] shrink-0" />
+                      ) : action.type === 'phone_order' ? (
+                        <ShoppingBag size={15} className="text-[var(--accent)] shrink-0" />
                       ) : (
                         <Zap size={15} className="text-[var(--accent)] shrink-0" />
                       )}
@@ -399,7 +402,9 @@ const AssistantMessageBubble: React.FC<AssistantMessageBubbleProps> = ({
                             ? '再次打开'
                             : action.type === 'media_control'
                               ? '再次执行'
-                              : '已执行'
+                              : action.type === 'phone_order'
+                                ? '再次代点'
+                                : '已执行'
                       : meta.buttonLabel}
                   </button>
                 </div>
