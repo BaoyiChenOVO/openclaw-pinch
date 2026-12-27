@@ -63,6 +63,7 @@ import {
   appendPhoneEventsBatch,
   classifyPhoneEventTopics,
   createInboxItem,
+  isWeChatOrNoLlmEvent,
   listInbox,
   readRecentEvents,
 } from '../lib/inbox.mjs';
@@ -476,7 +477,16 @@ export async function handleRequest(req, res) {
     // Phone events
     if (req.method === 'POST' && pathname === '/api/events') {
       const body = await readJsonBody(req);
-      const { entry, added } = await appendPhoneEvent(body.event ?? body);
+      const rawEvent = body.event ?? body;
+      if (isWeChatOrNoLlmEvent(rawEvent)) {
+        sendJson(res, 200, { ok: true, added: false, queued: false, blocked: 'wechat-no-llm', topics: [] });
+        return;
+      }
+      const { entry, added, blocked } = await appendPhoneEvent(rawEvent);
+      if (blocked === 'wechat-no-llm') {
+        sendJson(res, 200, { ok: true, added: false, queued: false, blocked, topics: [] });
+        return;
+      }
       const topics = classifyPhoneEventTopics(entry);
       let queued = false;
       if (added) {
@@ -1869,6 +1879,7 @@ export async function handleRequest(req, res) {
         };
       });
       await writeJsonAtomic(CONNECTORS_PATH, { items });
+      broadcastSse('connectors.changed', { count: items.length, at: Date.now() });
       sendJson(res, 200, { ok: true, items });
       return;
     }

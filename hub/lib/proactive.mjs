@@ -33,6 +33,7 @@ import {
   createInboxItem,
   extractPickupFromText,
   isInterestingForBackground,
+  isWeChatOrNoLlmEvent,
   parseDueTimeFromSms,
 } from './inbox.mjs';
 import {
@@ -438,6 +439,7 @@ export async function upsertReminder(input) {
 }
 
 export async function analyzePhoneEventFast(entry, { backfill = false } = {}) {
+  if (isWeChatOrNoLlmEvent(entry)) return { handled: false, blocked: 'wechat-no-llm' };
   const text = `${entry?.title || ''} ${entry?.body || ''}`.trim();
   if (!text || OTP_RE.test(text)) return { handled: false };
 
@@ -1439,6 +1441,9 @@ const bgQueue = [];
 let bgRunning = false;
 
 export function enqueueBackgroundEvent(item) {
+  if (isWeChatOrNoLlmEvent(item?.entry ?? item)) {
+    return false;
+  }
   if (bgQueue.length >= 15) {
     const label = item?.entry?.id || item?.record?.topic || item?.id || item?.title || 'unknown';
     console.warn('[cca-hub] background queue full (15), dropping event:', label);

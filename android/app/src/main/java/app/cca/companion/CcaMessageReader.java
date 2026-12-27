@@ -53,6 +53,39 @@ public final class CcaMessageReader {
         ))
     );
 
+    private static final Set<String> WECHAT_PACKAGES = Collections.unmodifiableSet(
+        new HashSet<>(Arrays.asList(
+            "com.tencent.mm",
+            "com.tencent.wework"
+        ))
+    );
+
+    private static final Map<String, String> KNOWN_APP_NAMES;
+    static {
+        Map<String, String> map = new HashMap<>();
+        map.put("com.tencent.mm", "微信");
+        map.put("com.tencent.wework", "企业微信");
+        map.put("com.eg.android.AlipayGphone", "支付宝");
+        map.put("com.sankuai.meituan", "美团");
+        map.put("com.sankuai.meituan.takeoutnew", "美团外卖");
+        map.put("me.ele", "饿了么");
+        map.put("com.lucky.luckyclient", "瑞幸咖啡");
+        map.put("com.starbucks.cn", "星巴克");
+        map.put("com.mcdonalds.gma.cn", "麦当劳");
+        map.put("com.yumc.kfc.superapp", "肯德基");
+        map.put("com.heytea.overseas", "喜茶");
+        map.put("com.heytea.app", "喜茶");
+        map.put("com.naixue.app", "奈雪的茶");
+        map.put("com.chagee.app", "霸王茶姬");
+        map.put("com.cainiao.wireless", "菜鸟");
+        map.put("com.sf.activity", "顺丰速运");
+        map.put("com.fcbox.hivebox", "丰巢");
+        map.put("com.jingdong.app.mall", "京东");
+        map.put("com.taobao.taobao", "淘宝");
+        map.put("com.xunmeng.pinduoduo", "拼多多");
+        KNOWN_APP_NAMES = Collections.unmodifiableMap(map);
+    }
+
     private static final Set<String> RICH_CARD_KEYS = Collections.unmodifiableSet(
         new HashSet<>(Arrays.asList(
             "title",
@@ -126,6 +159,37 @@ public final class CcaMessageReader {
             }
         } catch (Exception ignored) {}
         return false;
+    }
+
+    public static boolean isWeChatPackage(String pkg) {
+        if (TextUtils.isEmpty(pkg)) return false;
+        return WECHAT_PACKAGES.contains(pkg.trim());
+    }
+
+    public static boolean isWeChatEvent(JSONObject ev) {
+        if (ev == null) return false;
+        if (ev.optBoolean("noLlm", false)) return true;
+        String pkg = ev.optString("packageName", "").trim();
+        if (isWeChatPackage(pkg)) return true;
+        String app = ev.optString("app", "").trim().toLowerCase(Locale.ROOT);
+        return app.contains("微信") || app.contains("wechat");
+    }
+
+    public static String resolveAppDisplayName(Context ctx, String pkg) {
+        if (TextUtils.isEmpty(pkg)) return "应用通知";
+        String clean = pkg.trim();
+        String known = KNOWN_APP_NAMES.get(clean);
+        if (known != null) return known;
+        if (ctx != null) {
+            try {
+                PackageManager pm = ctx.getPackageManager();
+                CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(clean, 0));
+                if (!TextUtils.isEmpty(label)) {
+                    return label.toString().trim();
+                }
+            } catch (Exception ignored) {}
+        }
+        return clean;
     }
 
     public static String normalizeBodyForDedup(String body) {

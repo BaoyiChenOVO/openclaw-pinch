@@ -7,7 +7,7 @@ import type {
   CustomPluginItem,
   ShipmentItem,
 } from '../types/cca';
-import { extractPickupCodes, type PickupInfo } from '../services/actions';
+import { extractPickupCodes, isWeChatEvent, type PickupInfo } from '../services/actions';
 
 export interface CcaPluginContext {
   events: CapturedEvent[];
@@ -192,6 +192,8 @@ const PickupCard: React.FC<{
             .filter((part, idx, arr) => part && arr.indexOf(part) === idx && (idx === 0 || !arr[0].includes(part)));
           const sourceLabel = metaParts.join(' · ') || ev.app;
           const isFood = kind === 'food';
+          const isWeChat = isWeChatEvent(ev);
+          const bigCodeLabel = isFood ? '取餐码' : kind === 'locker' ? '外卖柜' : '取件码';
           return (
             <div key={ev.id} className="flex items-center justify-between gap-2.5 py-2.5 last:pb-0.5">
               <button
@@ -223,29 +225,33 @@ const PickupCard: React.FC<{
                       {deadline}
                     </span>
                   )}
+                  {isWeChat && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--surface-elevated)] text-[var(--text-muted)] text-[11px] font-medium shrink-0">
+                      微信 · 仅本地
+                    </span>
+                  )}
                 </div>
                 <div className="t-meta truncate mt-0.5">
                   {sourceLabel} · {formatShortTime(ev.timestamp)}
                 </div>
               </button>
               <div className="flex items-center gap-1.5 shrink-0">
-                {isFood && (
-                  <button
-                    type="button"
-                    aria-label="锁屏大字显示取餐码"
-                    className="cca-icon-btn w-8 h-8"
-                    onClick={async () => {
-                      await ccaBridge.showBigCodeNotification({
-                        brand: carrier || ev.app || '餐饮取餐',
-                        code,
-                        detail: station || ev.body.slice(0, 60),
-                      });
-                      onToast(`已将取餐码 ${code} 置顶到锁屏`);
-                    }}
-                  >
-                    <Bell size={14} className="text-[var(--accent)]" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-label={`锁屏大字显示${bigCodeLabel}`}
+                  className="cca-icon-btn w-8 h-8"
+                  onClick={async () => {
+                    await ccaBridge.showBigCodeNotification({
+                      brand: carrier || ev.app || (isFood ? '餐饮取餐' : '快递取件'),
+                      code,
+                      detail: station || ev.body.slice(0, 60),
+                      label: bigCodeLabel,
+                    });
+                    onToast(`已将${bigCodeLabel} ${code} 置顶到锁屏`);
+                  }}
+                >
+                  <Bell size={14} className="text-[var(--accent)]" />
+                </button>
                 <button
                   type="button"
                   className="cca-btn-ghost py-1.5 px-2.5 shrink-0"

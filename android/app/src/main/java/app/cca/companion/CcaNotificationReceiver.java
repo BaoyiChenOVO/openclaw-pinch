@@ -11,6 +11,9 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.util.TypedValue;
+import android.view.View;
+import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
 
@@ -83,6 +86,19 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
         String deepLinkUrl,
         String deepLinkLabel
     ) {
+        showBigCodeNotification(ctx, id, brand, code, detail, deepLinkUrl, deepLinkLabel, "取餐码");
+    }
+
+    public static void showBigCodeNotification(
+        Context ctx,
+        int id,
+        String brand,
+        String code,
+        String detail,
+        String deepLinkUrl,
+        String deepLinkLabel,
+        String kindLabel
+    ) {
         ensureChannels(ctx);
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
@@ -90,9 +106,39 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         String safeBrand = (brand != null && !brand.trim().isEmpty()) ? brand.trim() : "餐饮取餐";
         String safeCode = (code != null && !code.trim().isEmpty()) ? code.trim().toUpperCase() : "";
-        String spacedCode = safeCode.replaceAll("", " ").trim();
-        String title = safeBrand + " · 取餐码 " + safeCode;
-        String bigBody = "【 取餐码 】\n" + spacedCode + (detail != null && !detail.trim().isEmpty() ? "\n" + detail.trim() : "");
+        String safeKind = (kindLabel != null && !kindLabel.trim().isEmpty()) ? kindLabel.trim() : "取餐码";
+        String safeDetail = (detail != null) ? detail.trim() : "";
+        String title = safeBrand + " · " + safeKind + " " + safeCode;
+        String brandHeader = safeBrand + " · " + safeKind;
+        String fallbackText = !safeDetail.isEmpty()
+            ? safeDetail
+            : ("取件码".equals(safeKind) ? "包裹已到，凭码取件" : "餐已做好，凭码取餐");
+
+        float expandedSp = safeCode.length() <= 5 ? 42f : (safeCode.length() <= 8 ? 34f : 26f);
+        float collapsedSp = safeCode.length() <= 5 ? 26f : (safeCode.length() <= 8 ? 22f : 18f);
+
+        String pkg = ctx.getPackageName();
+        RemoteViews collapsedView = new RemoteViews(pkg, R.layout.notification_big_code_collapsed);
+        collapsedView.setTextViewText(R.id.tv_big_code_brand, brandHeader);
+        collapsedView.setTextViewText(R.id.tv_big_code, safeCode);
+        collapsedView.setTextViewTextSize(R.id.tv_big_code, TypedValue.COMPLEX_UNIT_SP, collapsedSp);
+        if (!safeDetail.isEmpty()) {
+            collapsedView.setTextViewText(R.id.tv_big_code_detail, safeDetail);
+            collapsedView.setViewVisibility(R.id.tv_big_code_detail, View.VISIBLE);
+        } else {
+            collapsedView.setViewVisibility(R.id.tv_big_code_detail, View.GONE);
+        }
+
+        RemoteViews expandedView = new RemoteViews(pkg, R.layout.notification_big_code_expanded);
+        expandedView.setTextViewText(R.id.tv_big_code_brand, brandHeader);
+        expandedView.setTextViewText(R.id.tv_big_code, safeCode);
+        expandedView.setTextViewTextSize(R.id.tv_big_code, TypedValue.COMPLEX_UNIT_SP, expandedSp);
+        if (!safeDetail.isEmpty()) {
+            expandedView.setTextViewText(R.id.tv_big_code_detail, safeDetail);
+            expandedView.setViewVisibility(R.id.tv_big_code_detail, View.VISIBLE);
+        } else {
+            expandedView.setViewVisibility(R.id.tv_big_code_detail, View.GONE);
+        }
 
         Intent openAppIntent = new Intent(ctx, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -106,18 +152,25 @@ public class CcaNotificationReceiver extends BroadcastReceiver {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_BIG_CODE)
             .setSmallIcon(R.drawable.ic_cca_notify)
-            .setSubText("锁屏大字取餐码")
+            .setSubText("锁屏大字" + safeKind)
             .setContentTitle(title)
-            .setContentText(detail != null && !detail.trim().isEmpty() ? detail.trim() : "餐已做好，凭码取餐")
-            .setStyle(new NotificationCompat.BigTextStyle()
-                .setBigContentTitle(safeBrand + "  " + safeCode)
-                .bigText(bigBody))
+            .setContentText(fallbackText)
+            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsedView)
+            .setCustomBigContentView(expandedView)
+            .setCustomHeadsUpContentView(collapsedView)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setAutoCancel(true)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(contentPi)
             .addAction(0, "已取", donePi);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setTimeoutAfter(90L * 60_000L);
+        }
 
         if (deepLinkUrl != null && !deepLinkUrl.trim().isEmpty()) {
             try {

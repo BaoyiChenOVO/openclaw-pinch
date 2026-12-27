@@ -78,11 +78,17 @@ public class CcaHubPoller extends BroadcastReceiver {
         "(?:已到达|到达|已到|已暂存|暂存|存放在|已存|送达|放至|至|到)([^，。,.\\s\\n]{2,26}(?:驿站|快递柜|外卖柜|丰巢|菜鸟|兔喜|快递超市|超市|货架|门店|代收点|快递|南门|东门|西门|北门|楼下|便利店|店))"
     );
     private static final Pattern FOOD_BRAND_PATTERN = Pattern.compile(
-        "(瑞幸|霸王茶姬|星巴克|肯德基|KFC|麦当劳|喜茶|奈雪|茶百道|古茗|沪上阿姨|库迪|蜜雪冰城|汉堡王|必胜客|塔斯汀|饿了么|外卖柜)",
+        "(瑞幸|霸王茶姬|星巴克|肯德基|KFC|麦当劳|喜茶|奈雪|茶百道|古茗|沪上阿姨|库迪|蜜雪冰城|汉堡王|必胜客|塔斯汀|一点点|书亦烧仙草|CoCo|茶颜悦色|Manner|M Stand|皮爷|挪瓦|华莱士|德克士|饿了么|美团外卖|外卖柜)",
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern FOOD_CODE_PATTERN = Pattern.compile(
-        "(?:取餐码|取茶码|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\\s为是「【#]*([A-Za-z]{0,2}-?\\d{2,6})"
+        "(?:取餐码|取茶码|取茶号|取杯码|取杯号|出品号|排号|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\\s为是「【“”\"『#]*([A-Za-z]{1,2}-?\\d{1,6}|\\d{2,6})"
+    );
+    private static final Pattern FOOD_EXPLICIT_HINT_PATTERN = Pattern.compile(
+        "取餐码|取茶码|取茶号|取杯码|取杯号|出品号|取单号|取餐号|取饮码|凭码取餐"
+    );
+    private static final Pattern FOOD_DONE_NOISE_PATTERN = Pattern.compile(
+        "已取餐|已取茶|已核销|订单已完成|已送达评价"
     );
 
     private static final String[] DEFAULT_KEYWORDS = new String[]{
@@ -207,6 +213,23 @@ public class CcaHubPoller extends BroadcastReceiver {
         });
     }
 
+    public static boolean matchesPickupOrFoodCode(String title, String body) {
+        String combined = ((title != null ? title : "") + " " + (body != null ? body : "")).trim();
+        if (combined.isEmpty()) return false;
+        if (OTP_PATTERN.matcher(combined).find()) return false;
+        if (!FOOD_DONE_NOISE_PATTERN.matcher(combined).find()) {
+            Matcher fBrandM = FOOD_BRAND_PATTERN.matcher(combined);
+            Matcher fCodeM = FOOD_CODE_PATTERN.matcher(combined);
+            if (fCodeM.find() && (fBrandM.find() || FOOD_EXPLICIT_HINT_PATTERN.matcher(combined).find())) {
+                return true;
+            }
+        }
+        if (!PICKUP_NOISE_PATTERN.matcher(combined).find()) {
+            return !extractPickupCode(combined).isEmpty();
+        }
+        return false;
+    }
+
     private static void forwardCapturedEventBlocking(Context ctx, JSONObject event) {
         SharedPreferences sp = prefs(ctx);
         String title = event.optString("title", "");
@@ -220,33 +243,64 @@ public class CcaHubPoller extends BroadcastReceiver {
         String eventId = event.optString("id", "").trim();
         String source = event.optString("source", "");
         boolean isSms = "sms".equals(source);
-        // Only intercept SMS; ignore third-party app notifications.
-        if (!isSms) return;
+        boolean isNotif = "notification".equals(source);
+        if (!isSms && !isNotif) return;
 
-        // Local instant food/drink big-code lock-screen display (works offline too)
-        if (!eventId.isEmpty()) {
+        boolean isWeChat = CcaMessageReader.isWeChatEvent(event);
+        String pkg = event.optString("packageName", "");
+
+        // Local instant food/drink big-code lock-screen display (works offline & for WeChat)
+        boolean bigCodeShown = false;
+        if (!eventId.isEmpty() && !FOOD_DONE_NOISE_PATTERN.matcher(combined).find()) {
             Matcher fBrandM = FOOD_BRAND_PATTERN.matcher(combined);
             Matcher fCodeM = FOOD_CODE_PATTERN.matcher(combined);
-            boolean hasExplicitFoodCode = combined.contains("取餐码") || combined.contains("取茶码") || combined.contains("取单号");
+            boolean hasExplicitFoodCode = FOOD_EXPLICIT_HINT_PATTERN.matcher(combined).find();
             if (fCodeM.find() && (fBrandM.find() || hasExplicitFoodCode)) {
                 LinkedHashSet<String> localPickups = loadSet(sp, KEY_LOCAL_PICKUP);
-                String foodKey = "food:" + fCodeM.group(1).toUpperCase() + ":" + event.optString("app", "");
+                String code = fCodeM.group(1).toUpperCase();
+                String foodKey = "food:" + code;
                 if (!localPickups.contains(foodKey) && !localPickups.contains(eventId)) {
+                    fBrandM.reset();
                     String brand = fBrandM.find() ? fBrandM.group(1) : event.optString("app", "餐饮取餐");
-                    if (fBrandM.reset().find()) brand = fBrandM.group(1);
-                    String code = fCodeM.group(1).toUpperCase();
-                    String linkUrl = combined.contains("饿了么") ? "eleme://" : (combined.contains("美团") ? "imeituan://www.meituan.com/home" : "");
-                    String linkLabel = combined.contains("饿了么") ? "打开饿了么" : (combined.contains("美团") ? "打开美团" : "");
+                    String[] link = resolvePickupDeepLink(combined, pkg);
                     int notifId = 3_000_000 + (Math.abs((brand + code).hashCode()) % 500_000);
                     CcaNotificationReceiver.showBigCodeNotification(
-                        ctx, notifId, brand, code, body.length() > 80 ? body.substring(0, 80) : body, linkUrl, linkLabel
+                        ctx, notifId, brand, code, body.length() > 80 ? body.substring(0, 80) : body, link[0], link[1], "取餐码"
                     );
                     localPickups.add(foodKey);
                     localPickups.add(eventId);
                     saveSet(sp, KEY_LOCAL_PICKUP, localPickups);
+                    bigCodeShown = true;
                 }
             }
         }
+
+        // Local instant big-code lock-screen display for locker/parcel notifications (WeChat or 3rd-party apps)
+        if (!bigCodeShown && isNotif && !eventId.isEmpty() && !PICKUP_NOISE_PATTERN.matcher(combined).find()) {
+            String code = extractPickupCode(combined);
+            if (!code.isEmpty()) {
+                LinkedHashSet<String> localPickups = loadSet(sp, KEY_LOCAL_PICKUP);
+                String codeKey = "parcel:" + code.toUpperCase();
+                if (!localPickups.contains(eventId) && !localPickups.contains(codeKey)) {
+                    boolean isLocker = combined.contains("外卖柜") || combined.contains("闪购");
+                    String kindLabel = isLocker ? "外卖柜" : "取件码";
+                    Matcher stM = PICKUP_STATION_PATTERN.matcher(combined);
+                    String station = stM.find() ? stM.group(1) : (body.length() > 80 ? body.substring(0, 80) : body);
+                    String brand = event.optString("app", isLocker ? "外卖柜" : "快递取件");
+                    String[] link = resolvePickupDeepLink(combined, pkg);
+                    int notifId = 3_000_000 + (Math.abs((kindLabel + code).hashCode()) % 500_000);
+                    CcaNotificationReceiver.showBigCodeNotification(
+                        ctx, notifId, brand, code, station, link[0], link[1], kindLabel
+                    );
+                    localPickups.add(eventId);
+                    localPickups.add(codeKey);
+                    saveSet(sp, KEY_LOCAL_PICKUP, localPickups);
+                }
+            }
+        }
+
+        // Hard privacy gate: NEVER forward WeChat messages to Hub or any LLM pipeline.
+        if (isWeChat) return;
 
         // Forward to Hub first when enabled & configured; only show local parcel fallback if offline/disabled.
         boolean hubEnabled = sp.getBoolean(KEY_ENABLED, false);
@@ -254,7 +308,7 @@ public class CcaHubPoller extends BroadcastReceiver {
         String baseUrl = sp.getString(KEY_BASE_URL, "");
         String token = sp.getString(KEY_TOKEN, "");
         boolean canForward = hubEnabled && proactiveSms && !baseUrl.isEmpty() && !token.isEmpty();
-        boolean shouldForward = canForward && (isSms || matchesKeywords(combined, loadKeywords(sp)));
+        boolean shouldForward = canForward && (isNotif || isSms || matchesKeywords(combined, loadKeywords(sp)));
 
         boolean forwardedOk = false;
         String contentSig = CcaMessageReader.contentSignature(body, event.optLong("timestamp", System.currentTimeMillis()));
@@ -308,6 +362,22 @@ public class CcaHubPoller extends BroadcastReceiver {
                 }
             }
         }
+    }
+
+    private static String[] resolvePickupDeepLink(String combined, String pkg) {
+        if (combined.contains("饿了么") || "me.ele".equals(pkg)) {
+            return new String[]{"eleme://", "打开饿了么"};
+        }
+        if (combined.contains("美团") || "com.sankuai.meituan".equals(pkg) || "com.sankuai.meituan.takeoutnew".equals(pkg)) {
+            return new String[]{"imeituan://www.meituan.com/home", "打开美团"};
+        }
+        if ("com.eg.android.AlipayGphone".equals(pkg)) {
+            return new String[]{"alipays://", "打开支付宝"};
+        }
+        if (CcaMessageReader.isWeChatPackage(pkg)) {
+            return new String[]{"weixin://", "打开微信"};
+        }
+        return new String[]{"", ""};
     }
 
     private static String extractPickupCode(String combined) {
@@ -401,9 +471,32 @@ public class CcaHubPoller extends BroadcastReceiver {
                 int delaySeconds = (int) Math.max(0L, (deliverAt - now) / 1000L);
                 int notifId = 1_000_000 + (Math.abs(id.hashCode()) % 900_000);
 
-                CcaNotificationReceiver.schedule(
-                    ctx, notifId, title, body, delaySeconds, urgent, deepLinkUrl, deepLinkLabel
-                );
+                boolean handledAsBigCode = false;
+                if ("food".equals(category)) {
+                    String combinedItem = title + " " + body;
+                    Matcher fCodeM = FOOD_CODE_PATTERN.matcher(combinedItem);
+                    if (fCodeM.find()) {
+                        String pickupCode = fCodeM.group(1).toUpperCase();
+                        String foodKey = "food:" + pickupCode;
+                        LinkedHashSet<String> localPickups = loadSet(sp, KEY_LOCAL_PICKUP);
+                        if (!localPickups.contains(foodKey)) {
+                            Matcher fBrandM = FOOD_BRAND_PATTERN.matcher(combinedItem);
+                            String brand = fBrandM.find() ? fBrandM.group(1) : title;
+                            int bigNotifId = 3_000_000 + (Math.abs((brand + pickupCode).hashCode()) % 500_000);
+                            CcaNotificationReceiver.showBigCodeNotification(
+                                ctx, bigNotifId, brand, pickupCode, body, deepLinkUrl, deepLinkLabel, "取餐码"
+                            );
+                            localPickups.add(foodKey);
+                            saveSet(sp, KEY_LOCAL_PICKUP, localPickups);
+                        }
+                        handledAsBigCode = true;
+                    }
+                }
+                if (!handledAsBigCode) {
+                    CcaNotificationReceiver.schedule(
+                        ctx, notifId, title, body, delaySeconds, urgent, deepLinkUrl, deepLinkLabel
+                    );
+                }
 
                 JSONObject feedItem = new JSONObject();
                 feedItem.put("id", id);
@@ -448,6 +541,7 @@ public class CcaHubPoller extends BroadcastReceiver {
         List<JSONObject> messages = CcaMessageReader.readRecentMessages(ctx, cutoff, 60, filterOtp);
         for (JSONObject item : messages) {
             if (item == null) continue;
+            if (CcaMessageReader.isWeChatEvent(item)) continue;
             String rawId = item.optString("id", "").trim();
             String body = item.optString("body", "").trim();
             long ts = item.optLong("timestamp", System.currentTimeMillis());

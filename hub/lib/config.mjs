@@ -167,7 +167,7 @@ export const DEFAULT_CONNECTORS = [
     category: '生活',
     access: 'auto',
     account: '',
-    note: '自动抓瑞幸/霸王茶姬/星巴克/肯德基/饿了么取餐码，锁屏大字高亮展示',
+    note: '支持短信、微信小程序及餐饮/外卖通知锁屏大字置顶（微信消息仅本地不送大模型）',
     config: {
       lockscreenBigCode: 'true',
     },

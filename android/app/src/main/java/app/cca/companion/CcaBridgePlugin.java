@@ -947,12 +947,13 @@ public class CcaBridgePlugin extends Plugin {
         String detail = call.getString("detail", "");
         String deepLinkUrl = call.getString("deepLinkUrl", "");
         String deepLinkLabel = call.getString("deepLinkLabel", "");
+        String label = call.getString("label", "取餐码");
         if (code.trim().isEmpty()) {
             call.reject("Missing code");
             return;
         }
         CcaNotificationReceiver.showBigCodeNotification(
-            getContext(), id, brand, code, detail, deepLinkUrl, deepLinkLabel
+            getContext(), id, brand, code, detail, deepLinkUrl, deepLinkLabel, label
         );
         JSObject ret = new JSObject();
         ret.put("ok", true);
@@ -1065,7 +1066,8 @@ public class CcaBridgePlugin extends Plugin {
         for (int i = 0; i < raw.length(); i++) {
             org.json.JSONObject ev = raw.optJSONObject(i);
             if (ev == null) continue;
-            if (!"sms".equals(ev.optString("source", ""))) continue;
+            String src = ev.optString("source", "");
+            if (!"sms".equals(src) && !"notification".equals(src)) continue;
             if (filterOtp && CcaHubPoller.isOtpMessage(ev.optString("title", "") + " " + ev.optString("body", ""))) {
                 continue;
             }

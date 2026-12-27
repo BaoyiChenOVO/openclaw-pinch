@@ -17,7 +17,7 @@ import type {
   PermissionsStatus,
   SharedItem,
 } from '../types/cca';
-import { matchesKeywords } from '../services/actions';
+import { extractPickupCodes, isWeChatEvent, matchesKeywords } from '../services/actions';
 import { SegmentedControl } from './SegmentedControl';
 
 const LINK_SECTION_ORDER: LinkSectionId[] = ['notify', 'inbox', 'share', 'calendar'];
@@ -269,19 +269,21 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
         </div>
       )}
 
-      {/* 2. 短信截取（仅短信，自动过滤验证码，不截取应用通知） */}
+      {/* 2. 短信与取餐/取件通知截取（自动过滤验证码，微信消息仅本地不送大模型） */}
       {section === 'inbox' && (() => {
         const otpRe = /验证码|动态密码|动态码|校验码|verification code|OTP/i;
-        const smsEvents = events.filter((ev) => {
-          if (ev.source !== 'sms') return false;
+        const inboxEvents = events.filter((ev) => {
+          if (ev.source !== 'sms' && ev.source !== 'notification') return false;
           if (settings.filterOtp && otpRe.test(`${ev.title} ${ev.body}`)) return false;
           return true;
         });
         return (
         <div className="flex flex-col">
           <div className="cca-section pt-1">
-            <h2 className="t-heading m-0 mb-1">短信监听权限与开关</h2>
-            <p className="t-meta mt-0 mb-3">仅读取系统短信与 5G 消息并自动过滤验证码，不截取微信、抖音等第三方应用通知。</p>
+            <h2 className="t-heading m-0 mb-1">短信与取餐通知权限</h2>
+            <p className="t-meta mt-0 mb-3">
+              支持系统短信、5G 消息，以及微信小程序服务通知和外卖/餐饮/快递通知中的取餐码与取件码（需开启「通知访问」及微信「通知显示消息详情」）。自动过滤验证码；微信消息仅在本地识别与锁屏大字置顶，绝不送入大模型。
+            </p>
             <div className="flex flex-wrap gap-2 mb-3">
               <button
                 type="button"
@@ -301,7 +303,7 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
                 onClick={() => ccaBridge.openNotificationListenerSettings()}
               >
                 <ShieldCheck size={14} />
-                {permissions.notificationListener ? '通知访问已开启（支持 5G 消息）' : '开启通知访问（支持 5G 消息）'}
+                {permissions.notificationListener ? '通知访问已开启（支持微信/5G）' : '开启通知访问（支持微信/5G）'}
               </button>
             </div>
 
@@ -349,13 +351,13 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
 
           <div className="pt-4">
             <div className="flex items-center justify-between mb-2">
-              <h2 className="t-heading m-0">短信记录（{smsEvents.length}）</h2>
+              <h2 className="t-heading m-0">短信与通知记录（{inboxEvents.length}）</h2>
               <div className="flex items-center gap-1.5">
                 <button type="button" className="cca-btn-ghost py-1.5 px-2.5" onClick={onRefreshInbox}>
                   <RefreshCw size={13} />
                   刷新
                 </button>
-                {smsEvents.length > 0 && (
+                {inboxEvents.length > 0 && (
                   <button type="button" className="cca-btn-ghost py-1.5 px-2.5" onClick={onClearInbox}>
                     清空
                   </button>
@@ -363,23 +365,32 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
               </div>
             </div>
 
-            {smsEvents.length === 0 ? (
+            {inboxEvents.length === 0 ? (
               <div className="t-meta py-6 text-center">
-                暂无短信记录，授权后会自动同步到这里（已自动过滤验证码与通知）。
+                暂无记录，授权后会自动同步短信及含取餐/取件码的通知（已自动过滤验证码；微信消息仅本地展示）。
               </div>
             ) : (
               <div className="flex flex-col divide-y divide-[var(--border)] border-t border-b border-[var(--border)]">
-                {smsEvents.map((ev) => {
-                  const matched = matchesKeywords(
-                    `${ev.title} ${ev.body}`,
-                    settings.keywords,
-                    settings.filterOtp
-                  );
+                {inboxEvents.map((ev) => {
+                  const isWeChat = isWeChatEvent(ev);
+                  const pickup = extractPickupCodes(`${ev.title} ${ev.body}`);
+                  const matched = isWeChat
+                    ? []
+                    : matchesKeywords(
+                        `${ev.title} ${ev.body}`,
+                        settings.keywords,
+                        settings.filterOtp
+                      );
                   return (
                     <div key={ev.id} className="py-3 flex flex-col gap-2">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-medium text-[var(--text)] truncate">
-                          {ev.app || '短信'} · {ev.title}
+                        <span className="font-medium text-[var(--text)] truncate flex items-center gap-1.5">
+                          <span className="truncate">{ev.app || (ev.source === 'sms' ? '短信' : '通知')} · {ev.title}</span>
+                          {isWeChat && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[var(--surface-elevated)] text-[var(--text-muted)] text-[10.5px] font-medium shrink-0">
+                              微信 · 不送大模型
+                            </span>
+                          )}
                         </span>
                         <span className="t-meta tabular shrink-0">
                           {formatDateTime(ev.timestamp)}
@@ -391,26 +402,47 @@ export const AndroidLinkView: React.FC<AndroidLinkViewProps> = ({
                           命中：{matched.join('、')}
                         </div>
                       )}
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="cca-btn-ghost py-1.5 px-2.5"
-                          onClick={() =>
-                            onSendToAssistant(
-                              `请帮我处理这条短信：\n${ev.title}\n${ev.body}`
-                            )
-                          }
-                        >
-                          <Send size={13} />
-                          发给助手
-                        </button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {!isWeChat && (
+                          <button
+                            type="button"
+                            className="cca-btn-ghost py-1.5 px-2.5"
+                            onClick={() =>
+                              onSendToAssistant(
+                                `请帮我处理这条${ev.source === 'sms' ? '短信' : '通知'}：\n${ev.title}\n${ev.body}`
+                              )
+                            }
+                          >
+                            <Send size={13} />
+                            发给助手
+                          </button>
+                        )}
+                        {pickup && (
+                          <button
+                            type="button"
+                            className="cca-btn-ghost py-1.5 px-2.5"
+                            onClick={async () => {
+                              const label = pickup.kind === 'food' ? '取餐码' : pickup.kind === 'locker' ? '外卖柜' : '取件码';
+                              await ccaBridge.showBigCodeNotification({
+                                brand: pickup.carrier || ev.app || (pickup.kind === 'food' ? '餐饮取餐' : '快递取件'),
+                                code: pickup.code,
+                                detail: pickup.station || ev.body.slice(0, 60),
+                                label,
+                              });
+                              onToast(`已将${label} ${pickup.code} 置顶到锁屏`);
+                            }}
+                          >
+                            <Bell size={13} />
+                            锁屏大字
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="cca-btn-ghost py-1.5 px-2.5"
                           onClick={async () => {
                             await ccaBridge.scheduleNotification({
                               id: Math.floor(Date.now() % 1_000_000),
-                              title: ev.title || '短信提醒',
+                              title: ev.title || '提醒',
                               body: ev.body.slice(0, 120),
                               delaySeconds: 0,
                               urgent: false,

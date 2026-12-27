@@ -11,6 +11,15 @@ import {
 import { broadcastSse } from './sse.mjs';
 import { safeResolve, writeJsonAtomic } from './utils.mjs';
 
+export function isWeChatOrNoLlmEvent(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.noLlm === true) return true;
+  const pkg = String(entry.packageName || '').trim();
+  if (pkg === 'com.tencent.mm' || pkg === 'com.tencent.wework') return true;
+  const app = String(entry.app || '').trim().toLowerCase();
+  return app.includes('微信') || app.includes('wechat');
+}
+
 export async function createInboxItem(data) {
   const rawId = String(data.id || `msg-${Date.now()}`).trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
   const id = ID_RE.test(rawId) ? rawId : `msg-${Date.now()}`;
@@ -94,7 +103,7 @@ export async function readRecentEvents(limit = 20) {
           return null;
         }
       })
-      .filter(Boolean);
+      .filter((e) => e && !isWeChatOrNoLlmEvent(e));
   } catch {
     return [];
   }
@@ -225,6 +234,9 @@ export async function readEventLines() {
 }
 
 export async function appendPhoneEvent(eventObj) {
+  if (isWeChatOrNoLlmEvent(eventObj)) {
+    return { entry: eventObj, added: false, blocked: 'wechat-no-llm' };
+  }
   const lines = await readEventLines();
   const seen = new Set();
   for (const l of lines) {
@@ -267,7 +279,7 @@ export async function appendPhoneEventsBatch(events) {
   const addedEntries = [];
   let skipped = 0;
   for (const rawEv of events) {
-    if (!rawEv || typeof rawEv !== 'object') {
+    if (!rawEv || typeof rawEv !== 'object' || isWeChatOrNoLlmEvent(rawEv)) {
       skipped++;
       continue;
     }
@@ -296,6 +308,7 @@ export async function appendPhoneEventsBatch(events) {
 }
 
 export function classifyPhoneEventTopics(entry) {
+  if (isWeChatOrNoLlmEvent(entry)) return [];
   const topics = ['phone.event'];
   const isSms = entry?.source === 'sms';
   topics.push(isSms ? 'sms' : 'notification');
@@ -308,6 +321,8 @@ export function classifyPhoneEventTopics(entry) {
     if (/航班|列车|高铁|火车|动车|登机|车次|预约|挂号|体检|值机|酒店|入住/.test(text)) {
       topics.push('sms.travel');
     }
+  } else if (extractPickupFromText(text) || /(?:取餐码|取茶码|取茶号|取杯码|取杯号|出品号|取单号|取餐号|取饮码|凭码取餐)/.test(text)) {
+    topics.push('notification.pickup');
   }
   return Array.from(new Set(topics));
 }

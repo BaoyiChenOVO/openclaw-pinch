@@ -83,19 +83,29 @@ const FOOD_BRANDS = [
   { name: '汉堡王', re: /汉堡王/i, link: '', label: '查看订单' },
   { name: '必胜客', re: /必胜客/i, link: '', label: '查看订单' },
   { name: '塔斯汀', re: /塔斯汀/i, link: '', label: '查看订单' },
+  { name: '一点点', re: /一点点|1点点|ALittle/i, link: '', label: '查看订单' },
+  { name: '书亦烧仙草', re: /书亦烧仙草|书亦/i, link: '', label: '查看订单' },
+  { name: 'CoCo都可', re: /CoCo/i, link: '', label: '查看订单' },
+  { name: '茶颜悦色', re: /茶颜悦色/i, link: '', label: '查看订单' },
+  { name: 'Manner', re: /Manner/i, link: '', label: '查看订单' },
+  { name: 'M Stand', re: /M\s*Stand/i, link: '', label: '查看订单' },
+  { name: '皮爷咖啡', re: /皮爷|Peet/i, link: '', label: '查看订单' },
+  { name: '挪瓦咖啡', re: /挪瓦|NOWWA/i, link: '', label: '查看订单' },
+  { name: '华莱士', re: /华莱士/i, link: '', label: '查看订单' },
+  { name: '德克士', re: /德克士/i, link: '', label: '查看订单' },
   { name: '饿了么', re: /饿了么|淘宝闪购/i, link: 'eleme://', label: '打开饿了么' },
   { name: '美团外卖', re: /美团外卖|外卖柜/i, link: 'imeituan://www.meituan.com/home', label: '打开美团' },
 ];
 
 export function extractFoodPickupFromText(text) {
   const s = String(text || '');
-  if (!s.trim() || /验证码|动态密码|校验码|OTP|已取餐|已完成|已送达评价/i.test(s)) return null;
+  if (!s.trim() || /验证码|动态密码|校验码|OTP|已取餐|已取茶|已核销|订单已完成|已送达评价/i.test(s)) return null;
 
   const brandHit = FOOD_BRANDS.find((b) => b.re.test(s));
-  const codeMatch = s.match(/(?:取餐码|取茶码|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\s为是「【#]*([A-Za-z]{0,2}-?\d{2,6})/);
+  const codeMatch = s.match(/(?:取餐码|取茶码|取茶号|取杯码|取杯号|出品号|排号|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\s为是「【“”"『#]*([A-Za-z]{1,2}-?\d{1,6}|\d{2,6})/);
   if (!codeMatch) return null;
-  // Require either a known food/drink brand or explicit 取餐码/取茶码/取单号
-  if (!brandHit && !/(?:取餐码|取茶码|取单号)/.test(s)) return null;
+  // Require either a known food/drink brand or explicit 取餐码/取茶码/取茶号/取单号 etc.
+  if (!brandHit && !/(?:取餐码|取茶码|取茶号|取杯码|取杯号|出品号|取单号|取餐号|取饮码|凭码取餐)/.test(s)) return null;
 
   const code = codeMatch[1].toUpperCase();
   const storeMatch = s.match(/(?:门店|店铺|地址|前往|在|至)[:：\s]*([^，。,;\n（(]{2,22}(?:店|门店|外卖柜|柜))/);

@@ -16,8 +16,10 @@ import { isNativeAndroid, ccaBridge } from './bridge/ccaBridge';
 import { prefersReducedMotion, useAnimatedPresence } from './hooks/useAnimatedPresence';
 import {
   DEFAULT_BUILTIN_PLUGINS,
+  DEFAULT_CLOUD_CONNECTORS,
   DEFAULT_SETTINGS,
   STORAGE_KEYS,
+  mergeCloudConnectors,
 } from './data/defaults';
 import { parseCcaActions, streamOpenClawChat } from './services/openclaw';
 import {
@@ -58,7 +60,7 @@ import {
   triggerProactiveScene,
   uploadAttachment,
 } from './services/hub';
-import { executeCcaAction, extractUrlsFromText, matchesKeywords } from './services/actions';
+import { executeCcaAction, extractUrlsFromText, isWeChatEvent, matchesKeywords } from './services/actions';
 import { useClawPlugins } from './plugins/useClawPlugins';
 import { PluginFrame, type HostPushEvent } from './plugins/runtime/PluginFrame';
 import {
@@ -241,6 +243,9 @@ export function App() {
   const [settings, setSettings] = useState<CcaSettings>(() => {
     const saved = loadJson<Partial<CcaSettings>>(STORAGE_KEYS.settings, {});
     const merged: CcaSettings = { ...DEFAULT_SETTINGS, ...saved };
+    if (!merged.baseUrl?.trim() && DEFAULT_SETTINGS.baseUrl) merged.baseUrl = DEFAULT_SETTINGS.baseUrl;
+    if (!merged.hubUrl?.trim() && DEFAULT_SETTINGS.hubUrl) merged.hubUrl = DEFAULT_SETTINGS.hubUrl;
+    if (!merged.token?.trim() && DEFAULT_SETTINGS.token) merged.token = DEFAULT_SETTINGS.token;
     if (!saved.systemPrompt) {
       merged.systemPrompt = DEFAULT_SETTINGS.systemPrompt;
     }
@@ -350,7 +355,12 @@ export function App() {
     includeEvents: true,
     includeMemory: true,
   });
-  const [cloudConnectors, setCloudConnectors] = useState<CloudConnectorItem[]>([]);
+  const [cloudConnectors, setCloudConnectors] = useState<CloudConnectorItem[]>(() =>
+    mergeCloudConnectors(
+      loadJson<CloudConnectorItem[]>(STORAGE_KEYS.cloudConnectors, []),
+      DEFAULT_CLOUD_CONNECTORS
+    )
+  );
   const [shipments, setShipments] = useState<ShipmentItem[]>([]);
   const [permissions, setPermissions] = useState<PermissionsStatus>({
     native: isNativeAndroid,
@@ -488,6 +498,11 @@ export function App() {
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.collectedPickups, JSON.stringify(collectedPickups)); }, [collectedPickups]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.shareHistory, JSON.stringify(shareHistory.slice(0, 40))); }, [shareHistory]);
   useEffect(() => { localStorage.setItem(STORAGE_KEYS.actionLogs, JSON.stringify(actionLogs.slice(0, 40))); }, [actionLogs]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.cloudConnectors, JSON.stringify(cloudConnectors));
+    } catch {}
+  }, [cloudConnectors]);
 
   // Configure Android background hub poller
   useEffect(() => {
@@ -557,7 +572,7 @@ export function App() {
       const map = new Map<string, CapturedEvent>();
       const sigSet = new Set<string>();
       for (const item of [...sms.items, ...captured.items]) {
-        if (item.source !== 'sms') continue;
+        if (item.source !== 'sms' && item.source !== 'notification') continue;
         if (cur.filterOtp && otpRe.test(`${item.title} ${item.body}`)) continue;
         if (map.has(item.id)) continue;
         const sig = `${item.source}|${(item.body || '').trim().slice(0, 60)}|${Math.floor((item.timestamp || 0) / 60_000)}`;
@@ -567,10 +582,10 @@ export function App() {
       }
       const sorted = Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
       setEvents(sorted);
-      // Sync unseen non-OTP SMS events to CCA Hub context (backfill: true, no notification storm)
+      // Sync unseen non-OTP, non-WeChat events to CCA Hub context (backfill: true, no notification storm)
       if (isNativeAndroid && cur.backgroundAgent && cur.hubUrl && cur.token) {
         const fresh = sorted
-          .filter((ev) => !syncedEventIdsRef.current.has(ev.id) && !otpRe.test(`${ev.title} ${ev.body}`))
+          .filter((ev) => !syncedEventIdsRef.current.has(ev.id) && !otpRe.test(`${ev.title} ${ev.body}`) && !isWeChatEvent(ev))
           .slice(0, 50);
         if (fresh.length > 0) {
           batchPostPhoneEvents(cur, fresh, true)
@@ -624,7 +639,25 @@ export function App() {
   }, []);
 
   const refreshConnectors = useCallback(async () => {
-    try { setCloudConnectors((await fetchConnectors(settingsRef.current)).items); } catch {}
+    try {
+      const res = await fetchConnectors(settingsRef.current);
+      if (Array.isArray(res.items) && res.items.length > 0) {
+        const merged = mergeCloudConnectors(res.items, DEFAULT_CLOUD_CONNECTORS);
+        setCloudConnectors(merged);
+        // If private build defaults filled in missing remote API keys, push them to Hub once
+        const remoteMap = new Map(res.items.map((it) => [it.id, it]));
+        const hasPrefillUpgrade = merged.some((it) => {
+          const remote = remoteMap.get(it.id);
+          if (!remote) return true;
+          return Object.entries(it.config || {}).some(
+            ([k, v]) => Boolean(v.trim()) && !String(remote.config?.[k] || '').trim()
+          );
+        });
+        if (hasPrefillUpgrade) {
+          saveConnectors(settingsRef.current, merged).catch(() => {});
+        }
+      }
+    } catch {}
   }, []);
 
   const loadShipments = useCallback(async () => {
@@ -806,6 +839,7 @@ export function App() {
       if (document.visibilityState === 'visible') {
         refreshTasks();
         refreshApprovals();
+        refreshConnectors();
         refreshReminders();
         refreshProactiveConfig();
         syncLocationPassively();
@@ -834,6 +868,39 @@ export function App() {
     refreshTasks,
     syncLocationPassively,
   ]);
+
+  // Re-sync Hub resources whenever Gateway / Hub connection settings change
+  useEffect(() => {
+    if (!settings.token.trim() || (isNativeAndroid && !settings.hubUrl.trim())) return;
+    refreshConnectors();
+    refreshTasks();
+    refreshApprovals();
+    refreshBriefings();
+    loadShipments();
+    refreshModels();
+    refreshReminders();
+    refreshProactiveConfig();
+    checkForUpdate(false);
+  }, [
+    settings.hubUrl,
+    settings.token,
+    refreshConnectors,
+    refreshTasks,
+    refreshApprovals,
+    refreshBriefings,
+    loadShipments,
+    refreshModels,
+    refreshReminders,
+    refreshProactiveConfig,
+    checkForUpdate,
+  ]);
+
+  // Refresh connectors whenever user opens the Connectors panel
+  useEffect(() => {
+    if (profileOpen && profileView === 'connectors') {
+      refreshConnectors();
+    }
+  }, [profileOpen, profileView, refreshConnectors]);
 
   // Real-time SSE stream from CCA Hub (plugins, plugin data, reminders, tasks, inbox, ecosystem events)
   useEffect(() => {
@@ -880,12 +947,18 @@ export function App() {
           case 'shipments.changed':
             loadShipments();
             break;
+          case 'connectors.changed':
+            refreshConnectors();
+            break;
           case 'proactive.config':
             refreshProactiveConfig();
             break;
           default:
             break;
         }
+      },
+      (connected) => {
+        if (connected) refreshConnectors();
       }
     );
   }, [
@@ -893,6 +966,8 @@ export function App() {
     settings.token,
     syncPluginsNow,
     emitHostPluginEvent,
+    loadShipments,
+    refreshConnectors,
     refreshProactiveConfig,
     refreshReminders,
     refreshTasks,
@@ -1597,19 +1672,24 @@ export function App() {
       await register(
         ccaBridge.addListener('capturedEvent', (ev) => {
           const cur = settingsRef.current;
-          if (ev.source !== 'sms') return;
-          if (!cur.smsListenerEnabled) return;
+          if (ev.source !== 'sms' && ev.source !== 'notification') return;
+          if (ev.source === 'sms' && !cur.smsListenerEnabled) return;
           if (cur.filterOtp && /验证码|动态密码|动态码|校验码|verification code|OTP/i.test(`${ev.title} ${ev.body}`)) return;
           setEvents((prev) => [ev, ...prev.filter((p) => p.id !== ev.id)].slice(0, 120));
+          // Hard privacy gate: WeChat events stay strictly local for pickup cards / lockscreen big-code UI.
+          if (isWeChatEvent(ev)) return;
           emitHostPluginEvent({ event: 'captured', payload: ev });
-          emitHostPluginEvent({ event: 'sms', payload: ev });
-          // All non-OTP real-time SMS forward to Hub so subscribed plugins can build cards.
+          if (ev.source === 'sms') {
+            emitHostPluginEvent({ event: 'sms', payload: ev });
+          }
+          // Non-OTP, non-WeChat events forward to Hub so subscribed plugins can build cards.
           const matched = matchesKeywords(`${ev.title} ${ev.body}`, cur.keywords, cur.filterOtp);
           if (cur.backgroundAgent) {
             postPhoneEvent(cur, ev, true).catch(() => {});
           }
           if (matched.length > 0 && cur.autoSendCaptured) {
-            sendMessageRef.current(`新短信：\n${ev.title}\n${ev.body}`, {
+            const label = ev.source === 'sms' ? '新短信' : `新通知（${ev.app || '应用'}）`;
+            sendMessageRef.current(`${label}：\n${ev.title}\n${ev.body}`, {
               sideChatId: null,
             });
           }
@@ -2474,10 +2554,18 @@ export function App() {
         briefingRunning={briefingRunning}
         onRunBriefing={handleRunBriefing}
         cloudConnectors={cloudConnectors}
+        onRefreshConnectors={refreshConnectors}
         onSaveCloudConnectors={async (items) => {
           setCloudConnectors(items);
-          await saveConnectors(settingsRef.current, items).catch(() => {});
-          showToast('已保存');
+          try {
+            const res = await saveConnectors(settingsRef.current, items);
+            if (Array.isArray(res?.items) && res.items.length > 0) {
+              setCloudConnectors(mergeCloudConnectors(res.items, DEFAULT_CLOUD_CONNECTORS));
+            }
+            showToast('已保存');
+          } catch {
+            showToast('已保存在本地，连接 Hub 后将同步');
+          }
         }}
         linkSection={linkSection}
         onLinkSectionChange={setLinkSection}

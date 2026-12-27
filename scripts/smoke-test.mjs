@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { extractFoodPickupFromText } from '../hub/connectors/express.mjs';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const TEST_TOKEN = 'test-cca-smoke-token-123456';
@@ -173,6 +174,72 @@ async function main() {
     });
     assert.equal(otpEvent.status, 200);
     assert.equal(otpEvent.json.queued, false, 'OTP message must not queue background processing');
+
+    // 5b. WeChat privacy gate & food pickup regex tests
+    const wechatEv = await req('POST', '/api/events', {
+      source: 'notification',
+      app: '微信',
+      packageName: 'com.tencent.mm',
+      noLlm: true,
+      title: '瑞幸咖啡',
+      body: '您的取餐码 A108 已完成制作，请及时取餐。',
+      timestamp: Date.now(),
+    });
+    assert.equal(wechatEv.status, 200);
+    assert.equal(wechatEv.json.added, false, 'WeChat event must not be stored');
+    assert.equal(wechatEv.json.queued, false, 'WeChat event must not queue LLM');
+    assert.equal(wechatEv.json.blocked, 'wechat-no-llm');
+
+    const ctxAfterWechat = await req('GET', '/api/context/summary');
+    assert.equal(ctxAfterWechat.status, 200);
+    assert.ok(
+      !ctxAfterWechat.json.recentEvents.some((e) => e.packageName === 'com.tencent.mm' || String(e.body || '').includes('A108')),
+      'WeChat event must not appear in context summary'
+    );
+
+    const mixedBatch = await req('POST', '/api/events/batch', {
+      backfill: false,
+      events: [
+        {
+          id: 'wx-batch-1',
+          source: 'notification',
+          app: '微信',
+          packageName: 'com.tencent.mm',
+          noLlm: true,
+          title: '喜茶',
+          body: '取茶号 B012 已完成制作',
+          timestamp: Date.now(),
+        },
+        {
+          id: 'food-batch-2',
+          source: 'notification',
+          app: '蜜雪冰城',
+          packageName: 'com.mixue.app',
+          title: '蜜雪冰城',
+          body: '蜜雪冰城: 取餐码 #089 已完成制作，请及时取餐',
+          timestamp: Date.now(),
+        },
+      ],
+    });
+    assert.equal(mixedBatch.status, 200);
+    assert.equal(mixedBatch.json.added, 1, 'Batch must skip WeChat event and accept non-WeChat event');
+    assert.equal(mixedBatch.json.skipped, 1, 'Batch must report WeChat event as skipped');
+
+    const inboxAfterBatch = await req('GET', '/api/inbox');
+    assert.equal(inboxAfterBatch.status, 200);
+    assert.ok(
+      inboxAfterBatch.json.items.some((it) => it.category === 'food' && String(it.title || '').includes('089')),
+      'Non-WeChat food pickup notification must generate food inbox item even when text contains 已完成制作'
+    );
+
+    const r1 = extractFoodPickupFromText('霸王茶姬 取茶号 A032 请前往取茶');
+    assert.ok(r1 && r1.code === 'A032', `Expected A032, got ${JSON.stringify(r1)}`);
+    const r2 = extractFoodPickupFromText('蜜雪冰城: 取餐码 #089 已完成制作，请及时取餐');
+    assert.ok(r2 && r2.code === '089', `Expected 089, got ${JSON.stringify(r2)}`);
+    const r3 = extractFoodPickupFromText('瑞幸咖啡 取餐码 A8 正在等待领取');
+    assert.ok(r3 && r3.code === 'A8', `Expected A8, got ${JSON.stringify(r3)}`);
+    const r4 = extractFoodPickupFromText('瑞幸咖啡 订单已完成，取餐码 A8');
+    assert.equal(r4, null, 'Completed order must be excluded');
 
     // 6. Tasks (verify list + read; avoid spawning real OpenClaw agent call)
     const tasksList = await req('GET', '/api/tasks');

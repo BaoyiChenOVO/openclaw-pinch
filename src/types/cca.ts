@@ -355,6 +355,7 @@ export interface CapturedEvent {
   body: string;
   timestamp: number;
   matchedKeywords?: string[];
+  noLlm?: boolean;
 }
 
 export interface SharedItem {

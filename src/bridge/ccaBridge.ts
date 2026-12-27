@@ -63,6 +63,7 @@ export interface CcaBridgePlugin {
     detail?: string;
     deepLinkUrl?: string;
     deepLinkLabel?: string;
+    label?: string;
   }): Promise<{ ok: boolean; id?: number }>;
   isNotificationListenerEnabled(): Promise<{ enabled: boolean }>;
   openNotificationListenerSettings(): Promise<void>;

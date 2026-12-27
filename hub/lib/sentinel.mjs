@@ -11,7 +11,7 @@ import {
   WORKSPACE_ROOT,
 } from './config.mjs';
 import { collectConnectorBriefingDigests } from './connectors-hub.mjs';
-import { createInboxItem, readRecentEvents } from './inbox.mjs';
+import { createInboxItem, isWeChatOrNoLlmEvent, readRecentEvents } from './inbox.mjs';
 import { callOpenClaw, runOpenClawCli } from './openclaw.mjs';
 import { listReminders, readCalendarContext } from './proactive.mjs';
 import { listTasks } from './tasks.mjs';
@@ -133,6 +133,7 @@ export async function runBriefing(kind = 'manual', push = true) {
         listReminders(),
       ]);
       const lines = events
+        .filter((e) => !isWeChatOrNoLlmEvent(e))
         .map((e) => `- [${e.source === 'sms' ? '短信' : e.app || '通知'}] ${e.title || ''}: ${String(e.body || '').slice(0, 80)}`)
         .join('\n');
       parts.push(`【近期手机事件】\n${lines || '暂无近期手机事件'}`);

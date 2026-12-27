@@ -25,6 +25,7 @@ public class CcaNotificationListenerService extends NotificationListenerService 
     private static final Pattern SUMMARY_NOISE_RE = Pattern.compile(
         "^(?:\\d+\\s*条.*(?:未读|新)(?:短信|信息|消息)|新信息|新短信|收到新消息|正在发送.*|发送中.*)$"
     );
+    private static final Pattern LEADING_COUNT_PREFIX_RE = Pattern.compile("^\\[\\d+条\\]\\s*");
 
     @Override
     public void onCreate() {
@@ -40,7 +41,7 @@ public class CcaNotificationListenerService extends NotificationListenerService 
             StatusBarNotification[] active = getActiveNotifications();
             if (active == null) return;
             for (StatusBarNotification sbn : active) {
-                ingestMessagingNotification(this, sbn);
+                ingestCapturedNotification(this, sbn);
             }
         } catch (Exception ignored) {}
     }
@@ -56,11 +57,11 @@ public class CcaNotificationListenerService extends NotificationListenerService 
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        ingestMessagingNotification(this, sbn);
+        ingestCapturedNotification(this, sbn);
     }
 
-    private static void ingestMessagingNotification(Context ctx, StatusBarNotification sbn) {
-        JSONObject event = extractMessagingEvent(ctx, sbn);
+    private static void ingestCapturedNotification(Context ctx, StatusBarNotification sbn) {
+        JSONObject event = extractCapturedEvent(ctx, sbn);
         if (event == null) return;
         if (CcaEventStore.addCapturedEventDedup(ctx, event)) {
             CcaBridgePlugin.emitCapturedEvent(event);
@@ -86,10 +87,17 @@ public class CcaNotificationListenerService extends NotificationListenerService 
     }
 
     public static JSONObject extractMessagingEvent(Context ctx, StatusBarNotification sbn) {
+        JSONObject event = extractCapturedEvent(ctx, sbn);
+        if (event == null) return null;
+        return "sms".equals(event.optString("source", "")) ? event : null;
+    }
+
+    public static JSONObject extractCapturedEvent(Context ctx, StatusBarNotification sbn) {
         if (ctx == null || sbn == null) return null;
         String pkg = sbn.getPackageName();
-        // Strictly allow only default SMS app or whitelisted system SMS/5G消息 packages.
-        if (!CcaMessageReader.isSystemMessagingPackage(ctx, pkg)) {
+        if (TextUtils.isEmpty(pkg)) return null;
+        // Prevent self-capture loops and ignore system chrome notifications.
+        if (pkg.equals(ctx.getPackageName()) || "android".equals(pkg) || "com.android.systemui".equals(pkg)) {
             return null;
         }
         Notification notif = sbn.getNotification();
@@ -101,6 +109,73 @@ public class CcaNotificationListenerService extends NotificationListenerService 
             return null;
         }
 
+        String[] extracted = extractNotificationTitleAndBody(notif);
+        String title = extracted[0];
+        String body = extracted[1];
+
+        boolean isGroupSummary = (flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+        if (isGroupSummary && (body.isEmpty() || SUMMARY_NOISE_RE.matcher(body).matches())) {
+            return null;
+        }
+        if (body.isEmpty() || SUMMARY_NOISE_RE.matcher(body).matches()) {
+            return null;
+        }
+
+        boolean isSystemMsg = CcaMessageReader.isSystemMessagingPackage(ctx, pkg);
+        long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
+
+        if (isSystemMsg) {
+            String senderLabel = title.isEmpty() ? "5G信息" : title;
+            if (CcaHubPoller.isFilterOtpEnabled(ctx) && CcaHubPoller.isOtpMessage(senderLabel + " " + body)) {
+                return null;
+            }
+            String id = "sms-notif-" + postTime + "-" + Math.abs((senderLabel + "|" + body).hashCode() % 100000);
+            JSONObject event = new JSONObject();
+            try {
+                event.put("id", id);
+                event.put("source", "sms");
+                event.put("app", "5G信息");
+                event.put("packageName", pkg);
+                event.put("title", senderLabel);
+                event.put("body", body);
+                event.put("timestamp", postTime);
+            } catch (JSONException ignored) {
+                return null;
+            }
+            return event;
+        }
+
+        // Third-party apps (including WeChat mini-program service notifications):
+        // strictly filter OTP and only keep notifications containing food/parcel/locker pickup codes.
+        if (CcaHubPoller.isFilterOtpEnabled(ctx) && CcaHubPoller.isOtpMessage(title + " " + body)) {
+            return null;
+        }
+        if (!CcaHubPoller.matchesPickupOrFoodCode(title, body)) {
+            return null;
+        }
+
+        String appName = CcaMessageReader.resolveAppDisplayName(ctx, pkg);
+        String senderLabel = title.isEmpty() ? appName : title;
+        String id = "notif-" + postTime + "-" + Math.abs((pkg + "|" + senderLabel + "|" + body).hashCode() % 100000);
+        JSONObject event = new JSONObject();
+        try {
+            event.put("id", id);
+            event.put("source", "notification");
+            event.put("app", appName);
+            event.put("packageName", pkg);
+            event.put("title", senderLabel);
+            event.put("body", body);
+            event.put("timestamp", postTime);
+            if (CcaMessageReader.isWeChatPackage(pkg)) {
+                event.put("noLlm", true);
+            }
+        } catch (JSONException ignored) {
+            return null;
+        }
+        return event;
+    }
+
+    private static String[] extractNotificationTitleAndBody(Notification notif) {
         Bundle extras = notif.extras;
         String title = "";
         String body = "";
@@ -171,37 +246,9 @@ public class CcaNotificationListenerService extends NotificationListenerService 
             body = notif.tickerText.toString().trim();
         }
 
-        body = body.trim();
+        body = LEADING_COUNT_PREFIX_RE.matcher(body.trim()).replaceFirst("").trim();
         title = title.trim();
-
-        boolean isGroupSummary = (flags & Notification.FLAG_GROUP_SUMMARY) != 0;
-        if (isGroupSummary && (body.isEmpty() || SUMMARY_NOISE_RE.matcher(body).matches())) {
-            return null;
-        }
-        if (body.isEmpty() || SUMMARY_NOISE_RE.matcher(body).matches()) {
-            return null;
-        }
-
-        String senderLabel = title.isEmpty() ? "5G信息" : title;
-        if (CcaHubPoller.isFilterOtpEnabled(ctx) && CcaHubPoller.isOtpMessage(senderLabel + " " + body)) {
-            return null;
-        }
-
-        long postTime = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
-        String id = "sms-notif-" + postTime + "-" + Math.abs((senderLabel + "|" + body).hashCode() % 100000);
-
-        JSONObject event = new JSONObject();
-        try {
-            event.put("id", id);
-            event.put("source", "sms");
-            event.put("app", "5G信息");
-            event.put("title", senderLabel);
-            event.put("body", body);
-            event.put("timestamp", postTime);
-        } catch (JSONException ignored) {
-            return null;
-        }
-        return event;
+        return new String[]{title, body};
     }
 
     private static String extractSenderFromMessageBundle(Bundle mb) {

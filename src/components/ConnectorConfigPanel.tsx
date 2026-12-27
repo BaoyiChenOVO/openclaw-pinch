@@ -146,11 +146,13 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [nowPlaying, setNowPlaying] = useState<NowPlayingInfo | null>(null);
 
+  const configSig = JSON.stringify(conn.config || {});
+
   useEffect(() => {
     setDraft({ ...(conn.config || {}) });
     setMsg(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conn.id]);
+  }, [conn.id, configSig]);
 
   useEffect(() => {
     if (conn.id === 'netease-music') {

@@ -61,6 +61,7 @@ interface ProfileSheetProps {
   briefingRunning: boolean;
   onRunBriefing: () => void;
   cloudConnectors: CloudConnectorItem[];
+  onRefreshConnectors?: () => void;
   onSaveCloudConnectors: (items: CloudConnectorItem[]) => void;
   linkSection: LinkSectionId;
   onLinkSectionChange: (s: LinkSectionId) => void;
@@ -582,7 +583,22 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = (props) => {
             </div>
 
             <div>
-              <div className="t-meta font-medium px-1">云端能力权限</div>
+              <div className="flex items-center justify-between px-1">
+                <div className="t-meta font-medium">云端能力权限</div>
+                {props.onRefreshConnectors && (
+                  <button
+                    type="button"
+                    aria-label="刷新连接器"
+                    className="cca-icon-btn w-7 h-7"
+                    onClick={() => {
+                      props.onRefreshConnectors?.();
+                      onToast('已刷新连接器');
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                )}
+              </div>
               <div className="text-[12px] text-[var(--text-faint)] px-1 mt-0.5 mb-2">
                 控制 CCA 在电脑端调用各项能力时的自主级别
               </div>

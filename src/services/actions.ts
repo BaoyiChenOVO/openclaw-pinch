@@ -1,6 +1,17 @@
 import { ccaBridge } from '../bridge/ccaBridge';
-import type { CcaAction, CcaSettings } from '../types/cca';
+import type { CapturedEvent, CcaAction, CcaSettings } from '../types/cca';
 import { createReminder } from './hub';
+
+export function isWeChatEvent(
+  ev?: Pick<CapturedEvent, 'app' | 'packageName' | 'noLlm'> | null
+): boolean {
+  if (!ev) return false;
+  if (ev.noLlm) return true;
+  const pkg = String(ev.packageName || '').trim();
+  if (pkg === 'com.tencent.mm' || pkg === 'com.tencent.wework') return true;
+  const app = String(ev.app || '').trim().toLowerCase();
+  return app.includes('微信') || app.includes('wechat');
+}
 
 const DAY_LABELS: Record<number, string> = {
   1: '周日',
@@ -342,8 +353,10 @@ export interface PickupInfo {
   kind: 'parcel' | 'locker' | 'food';
 }
 
-const FOOD_BRAND_RE = /瑞幸|luckin|霸王茶姬|CHAGEE|星巴克|Starbucks|肯德基|KFC|麦当劳|McDonald|喜茶|HEYTEA|奈雪|茶百道|古茗|沪上阿姨|库迪|COTTI|蜜雪冰城|汉堡王|必胜客|塔斯汀|饿了么/i;
-const FOOD_CODE_RE = /(?:取餐码|取茶码|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\s为是「【#]*([A-Za-z]{0,2}-?\d{2,6})/;
+const FOOD_BRAND_RE = /瑞幸|luckin|霸王茶姬|CHAGEE|星巴克|Starbucks|肯德基|KFC|麦当劳|McDonald|喜茶|HEYTEA|奈雪|茶百道|古茗|沪上阿姨|库迪|COTTI|蜜雪冰城|汉堡王|必胜客|塔斯汀|一点点|书亦烧仙草|CoCo|茶颜悦色|Manner|M Stand|皮爷|挪瓦|华莱士|德克士|饿了么|美团外卖/i;
+const FOOD_CODE_RE = /(?:取餐码|取茶码|取茶号|取杯码|取杯号|出品号|排号|取单号|取餐号|取饮码|凭码取餐|餐号)[:：\s为是「【“”"『#]*([A-Za-z]{1,2}-?\d{1,6}|\d{2,6})/;
+const FOOD_EXPLICIT_HINT_RE = /取餐码|取茶码|取茶号|取杯码|取杯号|出品号|取单号|取餐号|取饮码|凭码取餐/;
+const FOOD_DONE_NOISE_RE = /已取餐|已取茶|已核销|订单已完成|已送达评价/;
 
 const PICKUP_NOISE_RE =
   /验证码|动态密码|动态码|校验码|verification code|OTP|未支付运费|已完成上门取件|先用后付|取消.*号源|预约.*号源|已取件|已签收|已取出/i;
@@ -363,10 +376,10 @@ export function extractPickupCodes(text: string): PickupInfo | null {
   const s = String(text || '');
   if (!s.trim() || PICKUP_NOISE_RE.test(s)) return null;
 
-  // Check food / drink pickup codes first (瑞幸 / 霸王茶姬 / 星巴克 / 肯德基 / 饿了么等)
+  // Check food / drink pickup codes first (瑞幸 / 霸王茶姬 / 星巴克 / 肯德基 / 饿了么 / 微信小程序等)
   const foodCodeM = s.match(FOOD_CODE_RE);
   const foodBrandM = s.match(FOOD_BRAND_RE);
-  if (foodCodeM && (foodBrandM || /取餐码|取茶码|取单号/.test(s)) && !/已取餐|已完成/.test(s)) {
+  if (foodCodeM && (foodBrandM || FOOD_EXPLICIT_HINT_RE.test(s)) && !FOOD_DONE_NOISE_RE.test(s)) {
     const storeM = s.match(/(?:门店|店铺|地址|前往|在|至)[:：\s]*([^，。,;\n（(]{2,22}(?:店|门店|外卖柜|柜))/);
     return {
       code: foodCodeM[1].toUpperCase(),

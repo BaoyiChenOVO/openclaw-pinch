@@ -1,4 +1,5 @@
 import { isNativeAndroid, ccaBridge } from '../bridge/ccaBridge';
+import { isWeChatEvent } from './actions';
 import { hubBase } from './hub';
 import type {
   AmapAutoResult,
@@ -91,7 +92,7 @@ function buildSystemPrompt(settings: CcaSettings, liveContext?: LivePhoneContext
       ? `短信读取=${perm.smsRead ? '已开' : '未开'}，通知读取=${perm.notificationListener ? '已开' : '未开'}，日历读取=${perm.calendarRead ? '已开' : '未开'}，定位=${perm.location ? '已开' : '未开'}（${perm.native ? '安卓真机' : '浏览器预览'}）`
       : '';
     const recentEvents = liveContext.events
-      .filter((e) => !OTP_RE.test(`${e.title} ${e.body}`))
+      .filter((e) => !OTP_RE.test(`${e.title} ${e.body}`) && !isWeChatEvent(e))
       .slice(0, 10)
       .map((e) => `- [${fmtShort(e.timestamp)} · ${e.app || (e.source === 'sms' ? '短信' : '通知')}] ${e.title}: ${e.body.slice(0, 90)}`);
     const upcomingCal = liveContext.calendarEvents

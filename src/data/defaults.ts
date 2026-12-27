@@ -1,4 +1,11 @@
-import type { AppDeepLinkItem, BuiltinPluginMeta, CcaSettings } from '../types/cca';
+import type {
+  AppDeepLinkItem,
+  BuiltinPluginMeta,
+  CcaSettings,
+  CloudConnectorItem,
+} from '../types/cca';
+
+const envStr = (v: string | undefined): string => (v || '').trim();
 
 export const DEFAULT_SETTINGS: CcaSettings = {
   baseUrl: (import.meta.env.VITE_DEFAULT_BASE_URL || '').trim(),
@@ -191,6 +198,245 @@ export const DEFAULT_BUILTIN_PLUGINS: BuiltinPluginMeta[] = [
   },
 ];
 
+const DEFAULT_AMAP_KEY = envStr(import.meta.env.VITE_DEFAULT_AMAP_API_KEY);
+const DEFAULT_AMAP_CITY = envStr(import.meta.env.VITE_DEFAULT_AMAP_DEFAULT_CITY);
+const DEFAULT_QWEATHER_KEY = envStr(import.meta.env.VITE_DEFAULT_QWEATHER_API_KEY);
+const DEFAULT_QWEATHER_HOST = envStr(import.meta.env.VITE_DEFAULT_QWEATHER_API_HOST);
+const DEFAULT_QWEATHER_CITY = envStr(import.meta.env.VITE_DEFAULT_QWEATHER_DEFAULT_CITY);
+const DEFAULT_EXPRESS_KEY = envStr(import.meta.env.VITE_DEFAULT_EXPRESS_KEY);
+const DEFAULT_EXPRESS_CUSTOMER = envStr(import.meta.env.VITE_DEFAULT_EXPRESS_CUSTOMER);
+const DEFAULT_EXPRESS_PHONE_TAIL = envStr(import.meta.env.VITE_DEFAULT_EXPRESS_PHONE_TAIL);
+const DEFAULT_FEISHU_APP_ID = envStr(import.meta.env.VITE_DEFAULT_FEISHU_APP_ID);
+const DEFAULT_FEISHU_APP_SECRET = envStr(import.meta.env.VITE_DEFAULT_FEISHU_APP_SECRET);
+const DEFAULT_FEISHU_WEBHOOK = envStr(import.meta.env.VITE_DEFAULT_FEISHU_WEBHOOK_URL);
+const DEFAULT_GITHUB_TOKEN = envStr(import.meta.env.VITE_DEFAULT_GITHUB_TOKEN);
+const DEFAULT_GITHUB_REPOS = envStr(import.meta.env.VITE_DEFAULT_GITHUB_REPOS);
+const DEFAULT_RSS_URLS = envStr(import.meta.env.VITE_DEFAULT_RSS_URLS);
+const DEFAULT_STEAM_KEY = envStr(import.meta.env.VITE_DEFAULT_STEAM_API_KEY);
+const DEFAULT_STEAM_ID = envStr(import.meta.env.VITE_DEFAULT_STEAM_ID);
+const DEFAULT_STEAM_APPS = envStr(import.meta.env.VITE_DEFAULT_STEAM_WATCH_APP_IDS);
+
+export const DEFAULT_CLOUD_CONNECTORS: CloudConnectorItem[] = [
+  {
+    id: 'email-imap',
+    name: '邮箱 (Gmail / QQ / 163)',
+    category: '通信',
+    access: 'read',
+    account: '',
+    note: '扫描账单、验证码之外的行程与重要邮件',
+  },
+  {
+    id: 'calendar-sync',
+    name: '系统与云端日历',
+    category: '日程',
+    access: 'approve',
+    account: 'Android 本机日历',
+    note: '读取日程用于早晚简报，新增日程前请求确认',
+  },
+  {
+    id: 'amap',
+    name: '高德地图 (路线与路况)',
+    category: '出行',
+    access: 'auto',
+    account: DEFAULT_AMAP_CITY || (DEFAULT_AMAP_KEY ? 'Web 服务已配置' : ''),
+    note: '路线规划、实时路况、周边检索、天气与一键拉起高德导航',
+    config: {
+      apiKey: DEFAULT_AMAP_KEY,
+      defaultCity: DEFAULT_AMAP_CITY,
+    },
+  },
+  {
+    id: 'travel-ride',
+    name: '出行与打车 (滴滴 / 12306 / 航旅 / 携程)',
+    category: '出行',
+    access: 'auto',
+    account: '',
+    note: '打车估价直达、火车/航班短信自动建提醒、接驾与检票常驻通知',
+    config: {
+      preferredRide: 'didi',
+    },
+  },
+  {
+    id: 'qweather',
+    name: '和风天气 (分钟级降雨与指数)',
+    category: '生活',
+    access: 'auto',
+    account: DEFAULT_QWEATHER_CITY || (DEFAULT_QWEATHER_KEY ? '和风已配置' : ''),
+    note: '实时天气、2 小时分钟级降雨预警、空气质量与穿衣指数',
+    config: {
+      apiKey: DEFAULT_QWEATHER_KEY,
+      apiHost: DEFAULT_QWEATHER_HOST,
+      defaultCity: DEFAULT_QWEATHER_CITY,
+    },
+  },
+  {
+    id: 'food-pickup',
+    name: '外卖与餐饮取餐码 (饿了么 / 瑞幸 / 肯德基等)',
+    category: '生活',
+    access: 'auto',
+    account: '',
+    note: '支持短信、微信小程序及餐饮/外卖通知锁屏大字置顶（微信消息仅本地不送大模型）',
+    config: {
+      lockscreenBigCode: 'true',
+    },
+  },
+  {
+    id: 'express-track',
+    name: '快递全链路 (快递100 / 菜鸟 / 丰巢 / 顺丰)',
+    category: '生活',
+    access: 'auto',
+    account: DEFAULT_EXPRESS_KEY && DEFAULT_EXPRESS_CUSTOMER ? '快递100 已配置' : '',
+    note: '自动提取短信单号，盯发货、派送中预警与驿站到站取件码',
+    config: {
+      key: DEFAULT_EXPRESS_KEY,
+      customer: DEFAULT_EXPRESS_CUSTOMER,
+      phoneTail: DEFAULT_EXPRESS_PHONE_TAIL,
+    },
+  },
+  {
+    id: 'feishu',
+    name: '飞书 (日程 / 任务 / 机器人)',
+    category: '办公',
+    access: 'read',
+    account: DEFAULT_FEISHU_APP_ID ? '应用已配置' : DEFAULT_FEISHU_WEBHOOK ? 'Webhook' : '',
+    note: '读取飞书日程与待办任务，支持群机器人 Webhook 推送',
+    config: {
+      appId: DEFAULT_FEISHU_APP_ID,
+      appSecret: DEFAULT_FEISHU_APP_SECRET,
+      webhookUrl: DEFAULT_FEISHU_WEBHOOK,
+      calendarId: 'primary',
+    },
+  },
+  {
+    id: 'netease-music',
+    name: '网易云音乐 (媒体感知与控制)',
+    category: '影音',
+    access: 'auto',
+    account: '',
+    note: '对话上方悬浮播放条/小球，实时显示正在播放并支持切歌控制',
+  },
+  {
+    id: 'github',
+    name: 'GitHub (PR / Actions CI / 通知)',
+    category: '开发',
+    access: 'read',
+    account: DEFAULT_GITHUB_REPOS.split(/[\s,]+/).filter(Boolean)[0] || '',
+    note: '监控未读通知、待处理 PR 和失败的 CI，汇入早晚简报',
+    config: {
+      token: DEFAULT_GITHUB_TOKEN,
+      repos: DEFAULT_GITHUB_REPOS,
+    },
+  },
+  {
+    id: 'rss',
+    name: 'RSS / RSSHub 订阅源',
+    category: '内容',
+    access: 'auto',
+    account: '',
+    note: '公众号、UP 主、论文与博客更新源，自动汇入早晚简报',
+    config: {
+      urls: DEFAULT_RSS_URLS,
+      maxPerFeed: '3',
+    },
+  },
+  {
+    id: 'steam',
+    name: 'Steam (愿望单与打折提醒)',
+    category: '影音',
+    access: 'auto',
+    account: '',
+    note: '监控关注游戏与公开愿望单降价打折，汇入早晚简报',
+    config: {
+      apiKey: DEFAULT_STEAM_KEY,
+      steamId: DEFAULT_STEAM_ID,
+      watchAppIds: DEFAULT_STEAM_APPS,
+    },
+  },
+  {
+    id: 'shopping-cn',
+    name: '国内电商与比价',
+    category: '生活',
+    access: 'approve',
+    account: '淘宝 / 京东 / 美团',
+    note: '浏览器检索与加购，下单付款前强制经 Sentinel 审批',
+  },
+  {
+    id: 'im-channels',
+    name: '微信 / IM 消息通道',
+    category: '通信',
+    access: 'read',
+    account: '',
+    note: '接收提醒与摘要，对外发消息前需经 Sentinel 审批',
+  },
+  {
+    id: 'browser-vm',
+    name: '云端浏览器 (Secure VM)',
+    category: '执行环境',
+    access: 'auto',
+    account: 'Chrome CDP :18801',
+    note: '用于网页调研、填表与实时画面直播观看',
+  },
+  {
+    id: 'daily-briefing',
+    name: '早晚主动简报',
+    category: '自动化',
+    access: 'auto',
+    account: '08:00 / 21:00 (Asia/Shanghai)',
+    note: '汇总任务进度、短信取件、近期记忆并推送手机',
+  },
+];
+
+export function mergeCloudConnectors(
+  incoming: CloudConnectorItem[],
+  defaults: CloudConnectorItem[] = DEFAULT_CLOUD_CONNECTORS
+): CloudConnectorItem[] {
+  const safeIncoming = Array.isArray(incoming) ? incoming.filter((it) => it && typeof it.id === 'string') : [];
+  if (safeIncoming.length === 0) {
+    return defaults.map((d) => ({
+      ...d,
+      ...(d.config ? { config: { ...d.config } } : {}),
+    }));
+  }
+
+  const defMap = new Map(defaults.map((d) => [d.id, d]));
+  const merged = safeIncoming.map((it) => {
+    const def = defMap.get(it.id);
+    if (!def) {
+      return {
+        ...it,
+        ...(it.config ? { config: { ...it.config } } : {}),
+      };
+    }
+    let mergedCfg: Record<string, string> | undefined;
+    if (def.config || it.config) {
+      mergedCfg = { ...(def.config || {}) };
+      for (const [k, v] of Object.entries(it.config || {})) {
+        const val = typeof v === 'string' ? v : String(v ?? '');
+        if (val.trim() || !mergedCfg[k]?.trim()) {
+          mergedCfg[k] = val;
+        }
+      }
+    }
+    return {
+      ...def,
+      ...it,
+      account: it.account?.trim() ? it.account : (def.account || ''),
+      ...(mergedCfg ? { config: mergedCfg } : {}),
+    };
+  });
+
+  const existingIds = new Set(merged.map((it) => it.id));
+  for (const def of defaults) {
+    if (!existingIds.has(def.id)) {
+      merged.push({
+        ...def,
+        ...(def.config ? { config: { ...def.config } } : {}),
+      });
+    }
+  }
+  return merged;
+}
+
 export const STORAGE_KEYS = {
   settings: 'cca.settings.v1',
   messages: 'cca.messages.v1',
@@ -200,6 +446,7 @@ export const STORAGE_KEYS = {
   customPlugins: 'cca.plugins.custom.v1',
   installedPlugins: 'cca.plugins.claw.v1',
   dismissedPlugins: 'cca.plugins.claw.dismissed.v1',
+  cloudConnectors: 'cca.connectors.v1',
   hubFeed: 'cca.hub.feed.v1',
   deliveredProactiveIds: 'cca.proactive.delivered.v1',
   collectedPickups: 'cca.pickups.collected.v1',
