@@ -136,7 +136,7 @@ export type CcaAction =
       store?: string;
       item: string;
       specs?: string;
-      channel?: 'auto' | 'app' | 'wechat_miniprogram';
+      channel?: 'auto' | 'app' | 'delivery' | 'wechat_miniprogram';
       miniProgramName?: string;
       appPackage?: string;
       deepLinkUrl?: string;
@@ -154,7 +154,7 @@ export interface StartPhoneAgentOptions {
   store?: string;
   item: string;
   specs?: string;
-  channel?: 'auto' | 'app' | 'wechat_miniprogram';
+  channel?: 'auto' | 'app' | 'delivery' | 'wechat_miniprogram';
   miniProgramName?: string;
   appPackage?: string;
   deepLinkUrl?: string;

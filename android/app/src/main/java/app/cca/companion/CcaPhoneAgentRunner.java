@@ -11,9 +11,13 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import javax.net.ssl.SSLException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,6 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CcaPhoneAgentRunner {
     private static final String WECHAT_PKG = "com.tencent.mm";
+    private static final String MEITUAN_WAIMAI_PKG = "com.sankuai.meituan.takeoutnew";
+    private static final String MEITUAN_PKG = "com.sankuai.meituan";
+    private static final String ELEME_PKG = "me.ele";
     private static final Map<String, String> BRAND_PACKAGES = new HashMap<>();
 
     static {
@@ -52,8 +59,15 @@ public class CcaPhoneAgentRunner {
         BRAND_PACKAGES.put("霸王茶姬", "com.chagee.app");
         BRAND_PACKAGES.put("chagee", "com.chagee.app");
         BRAND_PACKAGES.put("淘宝", "com.taobao.taobao");
+        BRAND_PACKAGES.put("淘宝闪购", "com.taobao.taobao");
         BRAND_PACKAGES.put("京东", "com.jingdong.app.mall");
+        BRAND_PACKAGES.put("京东秒送", "com.jingdong.app.mall");
         BRAND_PACKAGES.put("拼多多", "com.xunmeng.pinduoduo");
+        BRAND_PACKAGES.put("沪上阿姨", "com.hsay.app");
+        BRAND_PACKAGES.put("一点点", "com.alittle.tea");
+        BRAND_PACKAGES.put("必胜客", "com.yumc.pizzahut");
+        BRAND_PACKAGES.put("汉堡王", "com.bk.china");
+        BRAND_PACKAGES.put("塔斯汀", "com.tastien.app");
     }
 
     private final CcaAccessibilityService service;
@@ -184,6 +198,58 @@ public class CcaPhoneAgentRunner {
         }
     }
 
+    private boolean isPackageInstalled(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        try {
+            return service.getPackageManager().getLaunchIntentForPackage(pkg) != null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean launchDeepLinkInPackage(String url, String pkg) {
+        if (url == null || url.trim().isEmpty()) return false;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (pkg != null && !pkg.isEmpty()) {
+                intent.setPackage(pkg);
+            }
+            if (service.getPackageManager().resolveActivity(intent, 0) == null) {
+                return false;
+            }
+            service.startActivity(intent);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String launchDeliveryApp(String keyword) {
+        String enc = keyword != null ? Uri.encode(keyword.trim()) : "";
+        boolean hasKw = !enc.isEmpty();
+
+        if (isPackageInstalled(MEITUAN_WAIMAI_PKG)) {
+            if ((hasKw && launchDeepLinkInPackage("meituanwaimai://waimai.meituan.com/search?query=" + enc, MEITUAN_WAIMAI_PKG))
+                || launchPackage(MEITUAN_WAIMAI_PKG)) {
+                return MEITUAN_WAIMAI_PKG;
+            }
+        }
+        if (isPackageInstalled(MEITUAN_PKG)) {
+            if ((hasKw && launchDeepLinkInPackage("imeituan://www.meituan.com/search?q=" + enc, MEITUAN_PKG))
+                || launchPackage(MEITUAN_PKG)) {
+                return MEITUAN_PKG;
+            }
+        }
+        if (isPackageInstalled(ELEME_PKG)) {
+            if ((hasKw && launchDeepLinkInPackage("eleme://search?keyword=" + enc, ELEME_PKG))
+                || launchPackage(ELEME_PKG)) {
+                return ELEME_PKG;
+            }
+        }
+        return "";
+    }
+
     private void runLoop(String hubUrl, String token, String sessionId, JSONObject params) {
         String brand = params.optString("brand", "").trim();
         String store = params.optString("store", "").trim();
@@ -204,18 +270,41 @@ public class CcaPhoneAgentRunner {
         emitState(sessionId, "starting", "正在打开" + (brand.isEmpty() ? "点单应用" : brand) + "…", "", brand, 0, maxSteps, false, true);
 
         boolean launched = false;
+        String searchKeyword = !brand.isEmpty() ? brand : item;
         if ("wechat_miniprogram".equalsIgnoreCase(channel)) {
             launched = launchPackage(WECHAT_PKG);
             if (launched) launchedPkg = WECHAT_PKG;
             effectiveChannel = "wechat_miniprogram";
+        } else if ("delivery".equalsIgnoreCase(channel)) {
+            String delPkg = launchDeliveryApp(searchKeyword);
+            if (!delPkg.isEmpty()) {
+                launched = true;
+                launchedPkg = delPkg;
+                effectiveChannel = "delivery";
+            } else {
+                launched = launchPackage(WECHAT_PKG);
+                if (launched) launchedPkg = WECHAT_PKG;
+                effectiveChannel = "wechat_miniprogram";
+            }
         } else {
             if (!targetPkg.isEmpty()) {
                 launched = launchPackage(targetPkg);
-                if (launched) launchedPkg = targetPkg;
+                if (launched) {
+                    launchedPkg = targetPkg;
+                    effectiveChannel = "app";
+                }
             }
             if (!launched && !deepLinkUrl.isEmpty() && !deepLinkUrl.toLowerCase().startsWith("weixin://")) {
                 launched = launchDeepLink(deepLinkUrl);
                 if (launched && !targetPkg.isEmpty()) launchedPkg = targetPkg;
+            }
+            if (!launched) {
+                String delPkg = launchDeliveryApp(searchKeyword);
+                if (!delPkg.isEmpty()) {
+                    launched = true;
+                    launchedPkg = delPkg;
+                    effectiveChannel = "delivery";
+                }
             }
             if (!launched) {
                 launched = launchPackage(WECHAT_PKG);
@@ -240,11 +329,16 @@ public class CcaPhoneAgentRunner {
         ));
         if (!launchedPkg.isEmpty()) allowedPackages.add(launchedPkg);
         if (!targetPkg.isEmpty()) allowedPackages.add(targetPkg);
+        if (MEITUAN_PKG.equals(launchedPkg) || MEITUAN_WAIMAI_PKG.equals(launchedPkg)
+            || MEITUAN_PKG.equals(targetPkg) || MEITUAN_WAIMAI_PKG.equals(targetPkg)) {
+            allowedPackages.add(MEITUAN_PKG);
+            allowedPackages.add(MEITUAN_WAIMAI_PKG);
+        }
         if ("wechat_miniprogram".equalsIgnoreCase(effectiveChannel)) {
             allowedPackages.add(WECHAT_PKG);
         }
 
-        if (!sleepQuiet(2200)) return;
+        if (!sleepQuiet(1400)) return;
         // Once launched app has settled, remove our own package from allowedPackages so switching back to CCA yields control
         allowedPackages.remove(service.getPackageName());
 
@@ -256,13 +350,21 @@ public class CcaPhoneAgentRunner {
         for (int step = 1; step <= maxSteps; step++) {
             if (cancelled.get() || !active.get()) return;
 
-            String curPkg = service.getCurrentPackage();
-            if (step >= 2 && curPkg != null && !curPkg.isEmpty() && !allowedPackages.contains(curPkg)) {
-                active.set(false);
-                String msg = "检测到你切走了页面，已交还控制权";
-                overlay.dismiss();
-                emitState(sessionId, "stopped", msg, "foreground_changed:" + curPkg, brand, step, maxSteps, false, true);
-                return;
+            String curPkg = service.getActiveAppPackage();
+            if (step >= 2 && curPkg != null && !curPkg.isEmpty()
+                && !service.isImeOrTransientPackage(curPkg)
+                && !allowedPackages.contains(curPkg)) {
+                if (!sleepQuiet(200)) return;
+                curPkg = service.getActiveAppPackage();
+                if (curPkg != null && !curPkg.isEmpty()
+                    && !service.isImeOrTransientPackage(curPkg)
+                    && !allowedPackages.contains(curPkg)) {
+                    active.set(false);
+                    String msg = "检测到你切走了页面，已交还控制权";
+                    overlay.dismiss();
+                    emitState(sessionId, "stopped", msg, "foreground_changed:" + curPkg, brand, step, maxSteps, false, true);
+                    return;
+                }
             }
 
             // Native Stage-1 payment guardrail
@@ -274,12 +376,12 @@ public class CcaPhoneAgentRunner {
 
             // Hide floating pill briefly so it never obscures top search/nav bars
             overlay.setVisible(false);
-            if (!sleepQuiet(80)) {
+            if (!sleepQuiet(50)) {
                 overlay.setVisible(true);
                 return;
             }
-            String screenshotB64 = service.captureScreenshotBase64(540, 68);
-            JSONArray uiNodes = service.dumpUiNodes(screenW, screenH, 60);
+            String screenshotB64 = service.captureScreenshotBase64(432, 55);
+            JSONArray uiNodes = service.dumpUiNodes(screenW, screenH, 45);
             overlay.setVisible(true);
 
             if (cancelled.get() || !active.get()) return;
@@ -310,9 +412,12 @@ public class CcaPhoneAgentRunner {
             } catch (Exception e) {
                 if (cancelled.get()) return;
                 active.set(false);
-                String errMsg = "网络或助手响应超时，已交还控制权";
+                String errMsg = formatStepErrorMessage(e);
+                String detail = e.getMessage() != null && !e.getMessage().isEmpty()
+                    ? e.getClass().getSimpleName() + ": " + e.getMessage()
+                    : e.getClass().getSimpleName();
                 overlay.showHandoff(errMsg, false);
-                emitState(sessionId, "error", errMsg, e.getMessage() != null ? e.getMessage() : "network error", brand, step, maxSteps, false, true);
+                emitState(sessionId, "error", errMsg, detail, brand, step, maxSteps, false, true);
                 return;
             }
 
@@ -370,7 +475,7 @@ public class CcaPhoneAgentRunner {
 
                 service.performTapPx(px, py);
                 appendHistory(history, action, nx, ny, decision.optString("targetText", ""), statusText);
-                if (!sleepQuiet(1200)) return;
+                if (!sleepQuiet(650)) return;
             } else if ("swipe".equals(action)) {
                 int nx1 = decision.optInt("x", 500);
                 int ny1 = decision.optInt("y", 720);
@@ -385,7 +490,7 @@ public class CcaPhoneAgentRunner {
                     dur
                 );
                 appendHistory(history, action, nx1, ny1, "", statusText);
-                if (!sleepQuiet(1100)) return;
+                if (!sleepQuiet(550)) return;
             } else if ("input".equals(action)) {
                 String text = decision.optString("text", "");
                 boolean submit = decision.optBoolean("submit", false);
@@ -393,11 +498,11 @@ public class CcaPhoneAgentRunner {
                 float py = decision.has("y") ? (decision.optInt("y", 120) / 1000f) * screenH : -1f;
                 service.performInputText(px, py, text, submit);
                 appendHistory(history, action, decision.optInt("x", -1), decision.optInt("y", -1), text, statusText);
-                if (!sleepQuiet(1000)) return;
+                if (!sleepQuiet(650)) return;
             } else if ("back".equals(action)) {
                 service.performBackAction();
                 appendHistory(history, action, -1, -1, "", statusText);
-                if (!sleepQuiet(900)) return;
+                if (!sleepQuiet(550)) return;
             } else {
                 long waitMs = Math.max(500L, Math.min(3000L, decision.optLong("waitMs", 1200L)));
                 appendHistory(history, "wait", -1, -1, "", statusText);
@@ -509,6 +614,41 @@ public class CcaPhoneAgentRunner {
         }
     }
 
+    private static final class HttpStatusException extends Exception {
+        final int code;
+
+        HttpStatusException(int code, String body) {
+            super("HTTP " + code + (body != null && !body.isEmpty() ? " " + body : ""));
+            this.code = code;
+        }
+    }
+
+    private static String formatStepErrorMessage(Exception e) {
+        if (e instanceof SocketTimeoutException) {
+            return "助手响应超时，已交还控制权";
+        }
+        if (e instanceof UnknownHostException || e instanceof ConnectException || e instanceof SSLException) {
+            return "无法连接 Hub 服务，已交还控制权";
+        }
+        if (e instanceof HttpStatusException) {
+            int code = ((HttpStatusException) e).code;
+            if (code == 404) {
+                return "Hub 缺少代点单接口(404)，请重启/升级 Hub";
+            }
+            if (code == 401 || code == 403) {
+                return "Hub 鉴权失败(" + code + ")，请检查 Token";
+            }
+            if (code == 504) {
+                return "云端模型响应超时(504)，已交还控制权";
+            }
+            if (code == 502 || code == 500 || code == 503) {
+                return "云端助手调用失败(" + code + ")，已交还控制权";
+            }
+            return "Hub 返回异常(HTTP " + code + ")，已交还控制权";
+        }
+        return "网络异常，已交还控制权";
+    }
+
     private JSONObject postJson(String urlStr, String token, String modelOverride, JSONObject body, int readTimeoutMs) throws Exception {
         HttpURLConnection conn = null;
         try {
@@ -535,7 +675,7 @@ public class CcaPhoneAgentRunner {
             InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             String respText = readAll(is);
             if (code < 200 || code >= 300) {
-                throw new Exception("HTTP " + code + " " + (respText.length() > 120 ? respText.substring(0, 120) : respText));
+                throw new HttpStatusException(code, respText.length() > 120 ? respText.substring(0, 120) : respText);
             }
             return respText.isEmpty() ? new JSONObject() : new JSONObject(respText);
         } finally {

@@ -23,13 +23,19 @@ import android.view.Display;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,6 +74,8 @@ public class CcaAccessibilityService extends AccessibilityService {
 
     private volatile String currentPackage = "";
     private volatile String currentClassName = "";
+    private volatile Set<String> imePackages = Collections.emptySet();
+    private volatile long imePackagesRefreshedAt = 0L;
 
     public static CcaAccessibilityService getInstance() {
         return INSTANCE.get();
@@ -106,6 +114,58 @@ public class CcaAccessibilityService extends AccessibilityService {
         INSTANCE = new WeakReference<>(this);
         overlay = new CcaAgentOverlay(this);
         runner = new CcaPhoneAgentRunner(this, overlay);
+        refreshImePackages(true);
+    }
+
+    private void refreshImePackages(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && !imePackages.isEmpty() && now - imePackagesRefreshedAt < 60_000L) {
+            return;
+        }
+        Set<String> next = new HashSet<>();
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                List<InputMethodInfo> list = imm.getEnabledInputMethodList();
+                if (list != null) {
+                    for (InputMethodInfo info : list) {
+                        if (info != null && info.getPackageName() != null) {
+                            next.add(info.getPackageName());
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            String defIme = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            if (!TextUtils.isEmpty(defIme)) {
+                int slash = defIme.indexOf('/');
+                String defPkg = slash > 0 ? defIme.substring(0, slash) : defIme;
+                if (!defPkg.isEmpty()) next.add(defPkg);
+            }
+        } catch (Exception ignored) {}
+        imePackages = next;
+        imePackagesRefreshedAt = now;
+    }
+
+    private boolean isImePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        refreshImePackages(false);
+        if (imePackages.contains(pkg)) return true;
+        String lower = pkg.toLowerCase();
+        return lower.contains("inputmethod")
+            || lower.contains(".ime")
+            || lower.contains("wetype")
+            || lower.contains("keyboard")
+            || lower.contains("gboard")
+            || lower.contains("baidu.input")
+            || lower.contains("sogou")
+            || lower.contains("iflytek");
+    }
+
+    public boolean isImeOrTransientPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        return "com.android.systemui".equals(pkg) || isImePackage(pkg);
     }
 
     @Override
@@ -118,13 +178,35 @@ public class CcaAccessibilityService extends AccessibilityService {
         if (pkgCs == null) return;
         String pkg = pkgCs.toString();
         // Ignore system UI transient overlays (status bar shade / input method) and our own overlay pill
-        if (pkg.isEmpty() || "com.android.systemui".equals(pkg)) return;
+        if (pkg.isEmpty() || "com.android.systemui".equals(pkg) || isImePackage(pkg)) return;
 
-        if (getPackageName().equals(pkg) && clsCs != null) {
+        if (clsCs != null) {
             String cls = clsCs.toString();
-            if (cls.contains("LinearLayout") || cls.contains("TextView") || cls.contains("FrameLayout")) {
+            if (cls.contains("Toast")
+                || cls.contains("PopupWindow")
+                || cls.contains("SoftInputWindow")
+                || cls.contains("InputMethod")
+                || cls.contains("Autofill")) {
                 return;
             }
+            if (getPackageName().equals(pkg)
+                && (cls.contains("LinearLayout") || cls.contains("TextView") || cls.contains("FrameLayout"))) {
+                return;
+            }
+        }
+
+        AccessibilityNodeInfo src = null;
+        try {
+            src = event.getSource();
+            if (src != null) {
+                AccessibilityWindowInfo win = src.getWindow();
+                if (win != null && win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            recycleNodeCompat(src);
         }
 
         currentPackage = pkg;
@@ -169,6 +251,57 @@ public class CcaAccessibilityService extends AccessibilityService {
     }
 
     public String getCurrentPackage() {
+        return currentPackage;
+    }
+
+    public String getActiveAppPackage() {
+        refreshImePackages(false);
+        String ownPkg = getPackageName();
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            try {
+                CharSequence pkgCs = root.getPackageName();
+                if (pkgCs != null) {
+                    String p = pkgCs.toString();
+                    if (!p.isEmpty() && !"com.android.systemui".equals(p) && !isImePackage(p) && !ownPkg.equals(p)) {
+                        return p;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                recycleNodeCompat(root);
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                List<AccessibilityWindowInfo> windows = getWindows();
+                if (windows != null) {
+                    String candidate = "";
+                    for (AccessibilityWindowInfo win : windows) {
+                        if (win == null || win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                        AccessibilityNodeInfo wRoot = win.getRoot();
+                        if (wRoot == null) continue;
+                        try {
+                            CharSequence pkgCs = wRoot.getPackageName();
+                            if (pkgCs == null) continue;
+                            String p = pkgCs.toString();
+                            if (p.isEmpty() || "com.android.systemui".equals(p) || isImePackage(p) || ownPkg.equals(p)) {
+                                continue;
+                            }
+                            if (win.isFocused() || win.isActive()) {
+                                return p;
+                            }
+                            if (candidate.isEmpty()) candidate = p;
+                        } finally {
+                            recycleNodeCompat(wRoot);
+                        }
+                    }
+                    if (!candidate.isEmpty()) return candidate;
+                }
+            } catch (Exception ignored) {}
+        }
+
         return currentPackage;
     }
 
@@ -534,7 +667,7 @@ public class CcaAccessibilityService extends AccessibilityService {
         if (text == null || text.isEmpty()) return false;
         if (px >= 0f && py >= 0f) {
             performTapPx(px, py);
-            try { Thread.sleep(350); } catch (InterruptedException e) {
+            try { Thread.sleep(220); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
             }

@@ -44,15 +44,8 @@ function fmtShort(ts: number): string {
   });
 }
 
-function buildSystemPrompt(settings: CcaSettings, liveContext?: LivePhoneContext): string {
-  const nowStr = new Date().toLocaleString('zh-CN', {
-    dateStyle: 'full',
-    timeStyle: 'short',
-    hour12: false,
-  });
-
+function buildStaticSystemPrompt(settings: CcaSettings): string {
   const actionGuide = [
-    `当前时间：${nowStr}。`,
     '【沟通风格（务必遵守）】',
     '- 用温暖、自然、口语化的中文回应，像靠谱又懂分寸的老朋友兼私人搭档；不要像客服念稿，也不要写冰冷的免责声明。',
     '- 严禁向外播报内部排查步骤或技术词（不要说「我先搜一下记忆」「我看看 CCA 技能」「CCA Hub」「CCA Hub」「phone-events.jsonl」「inbox/context」「API/JSON」等）。需要判断就直接给贴心结论。',
@@ -69,7 +62,7 @@ function buildSystemPrompt(settings: CcaSettings, liveContext?: LivePhoneContext
     '- 生活关怀提醒说明：早间天气/带伞、突发降雨预警、晚安早睡、短信取快递与晚间未取汇总、久坐喝水护眼都已内置在「左上角菜单 → 设置 → 主动提醒与关怀」，如果用户想调整这些时间或开关，自然引导去那里设置即可；如果是新的自定义重复提醒（如每天吃药、每周写周报），直接输出带 repeat 的 `remind_track`。',
     '- 拉起 App: {"type":"deeplink","label":"打开美团","url":"imeituan://www.meituan.com/home","fallbackUrl":"https://www.meituan.com"}',
     '- 真机代点单（支持品牌 App 与微信小程序，仅在用户点击卡片按钮后启动，自动选门店/加购并在结算付款页原生硬熔断停下交由用户亲自付款）: {"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}',
-    '  当用户明确要代点咖啡、奶茶、快餐或外卖（如瑞幸、霸王茶姬、星巴克、喜茶、美团、饿了么、微信小程序点单）时，优先输出 `phone_order` 卡片而不是只给普通 `deeplink`；若用户指定用微信小程序，将 `channel` 设为 `"wechat_miniprogram"`，否则用 `"auto"`（优先品牌 App，未安装自动走微信小程序）。回复中温柔提醒用户：点「开始代点单」后会自动选店加购，停在结算页交给他核对并亲自付款。',
+    '  当用户明确要代点咖啡、奶茶、快餐或外卖（如瑞幸、霸王茶姬、星巴克、喜茶、美团、饿了么、微信小程序点单）时，优先输出 `phone_order` 卡片而不是只给普通 `deeplink`；`channel` 支持 `"auto"`（优先品牌 App → 外卖软件（美团/饿了么）→ 微信小程序）、`"delivery"`（优先外卖软件，更快直达搜索）、`"app"`、`"wechat_miniprogram"`。若用户指定用微信小程序，将 `channel` 设为 `"wechat_miniprogram"`；指定用外卖软件（美团/饿了么）设为 `"delivery"`；否则用 `"auto"`。回复中温柔提醒用户：点「开始代点单」后会自动选店加购，停在结算页交给他核对并亲自付款。',
     '- 高德路线/导航卡片: {"type":"amap_route","destination":"虹桥火车站","origin":"静安寺","mode":"transit","dlat":31.1941,"dlon":121.3189,"slat":31.2235,"slon":121.4461,"label":"高德地铁 · 虹桥火车站","detail":"约 42 分钟 · 票价 5 元"}',
     '- 一键打车卡片: {"type":"ride_hail","provider":"didi","destination":"虹桥火车站","dlat":31.1941,"dlon":121.3189,"label":"滴滴打车 · 虹桥火车站","detail":"预估约 68 元 · 35 分钟"}',
     '- 网易云音乐控制卡片: {"type":"media_control","action":"open_netease","query":"晴天","label":"打开网易云搜索","detail":"周杰伦 · 晴天"}（action 可选 play/pause/toggle/next/previous/open_netease）',
@@ -86,7 +79,16 @@ function buildSystemPrompt(settings: CcaSettings, liveContext?: LivePhoneContext
     '注意：只有确实需要触发动作或记下未来事项时才输出 `cca-action`；不要编造不存在的短信或日历记录。',
   ].join('\n');
 
-  const parts = [settings.systemPrompt.trim(), actionGuide];
+  return [settings.systemPrompt.trim(), actionGuide].filter(Boolean).join('\n\n');
+}
+
+function buildDynamicContextBlock(liveContext?: LivePhoneContext): string {
+  const nowStr = new Date().toLocaleString('zh-CN', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    hour12: false,
+  });
+  const parts: string[] = [`当前时间：${nowStr}。`];
 
   if (liveContext) {
     const perm = liveContext.permissions;
@@ -95,10 +97,10 @@ function buildSystemPrompt(settings: CcaSettings, liveContext?: LivePhoneContext
       : '';
     const recentEvents = liveContext.events
       .filter((e) => !OTP_RE.test(`${e.title} ${e.body}`) && !isWeChatEvent(e))
-      .slice(0, 10)
-      .map((e) => `- [${fmtShort(e.timestamp)} · ${e.app || (e.source === 'sms' ? '短信' : '通知')}] ${e.title}: ${e.body.slice(0, 90)}`);
+      .slice(0, 6)
+      .map((e) => `- [${fmtShort(e.timestamp)} · ${e.app || (e.source === 'sms' ? '短信' : '通知')}] ${e.title}: ${e.body.slice(0, 80)}`);
     const upcomingCal = liveContext.calendarEvents
-      .slice(0, 10)
+      .slice(0, 8)
       .map((e) => `- [${fmtShort(e.startMs)}] ${e.title}${e.location ? `（${e.location}）` : ''}`);
     const activeRem = liveContext.reminders
       .filter((r) => r.status === 'active')
@@ -291,7 +293,7 @@ function buildRequestBody(
 ): string {
   const recent = messages
     .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .slice(-16);
+    .slice(-12);
 
   const lastUserIdx = (() => {
     for (let i = recent.length - 1; i >= 0; i--) {
@@ -343,10 +345,35 @@ function buildRequestBody(
     formattedMessages.push({ role: 'user', content: textContent });
   });
 
+  const dynCtx = buildDynamicContextBlock(liveContext);
+  if (dynCtx) {
+    const suffix = `\n\n[实时上下文，直接基于此自然回答，不要提及上下文来源]\n${dynCtx}`;
+    let lastFormattedUserIdx = -1;
+    for (let i = formattedMessages.length - 1; i >= 0; i--) {
+      if (formattedMessages[i].role === 'user') {
+        lastFormattedUserIdx = i;
+        break;
+      }
+    }
+    if (lastFormattedUserIdx >= 0) {
+      const targetMsg = formattedMessages[lastFormattedUserIdx];
+      if (typeof targetMsg.content === 'string') {
+        targetMsg.content = `${targetMsg.content}${suffix}`;
+      } else if (Array.isArray(targetMsg.content)) {
+        const textBlock = targetMsg.content.find((b) => b && b.type === 'text');
+        if (textBlock && typeof textBlock.text === 'string') {
+          textBlock.text = `${textBlock.text}${suffix}`;
+        } else {
+          targetMsg.content.push({ type: 'text', text: suffix.trim() });
+        }
+      }
+    }
+  }
+
   const apiMessages = [
     {
       role: 'system',
-      content: buildSystemPrompt(settings, liveContext),
+      content: buildStaticSystemPrompt(settings),
     },
     ...formattedMessages,
   ];

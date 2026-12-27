@@ -119,7 +119,7 @@ CCA Hub 会自动将手机同步过来的短信/通知、未来 7 天日历和�
   - 高德地图导航动作卡片（`cca-action`）：`{"type":"amap_route","destination":"虹桥火车站","origin":"静安寺","mode":"transit","dlat":31.1941,"dlon":121.3189,"slat":31.2235,"slon":121.4461,"label":"高德地铁 · 虹桥火车站","detail":"约 42 分钟 · 票价 5 元"}`（`mode` 支持 `driving`/`transit`/`walking`/`bicycling`）
   - 打车直达动作卡片：`{"type":"ride_hail","provider":"didi","destination":"虹桥火车站","dlat":31.1941,"dlon":121.3189,"label":"滴滴打车 · 虹桥火车站","detail":"预估约 68 元"}`（`provider` 支持 `didi` / `amap`）
   - 网易云音乐控制卡片：`{"type":"media_control","action":"open_netease","query":"晴天","label":"打开网易云搜索"}`（`action` 支持 `play`/`pause`/`toggle`/`next`/`previous`/`open_netease`）
-  - 真机代点单动作卡片（Android 无障碍服务 + 视觉决策，支持品牌 App 与微信小程序，到达结算/付款页原生硬熔断交由用户亲自付款）：`{"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}`（`channel` 支持 `auto` / `app` / `wechat_miniprogram`）
+  - 真机代点单动作卡片（Android 无障碍服务 + 视觉决策，支持品牌 App 与微信小程序，到达结算/付款页原生硬熔断交由用户亲自付款）：`{"type":"phone_order","brand":"瑞幸咖啡","store":"西铁营店","item":"小黄油拿铁","specs":"热、少甜","channel":"auto","miniProgramName":"瑞幸咖啡","deepLinkUrl":"luckincoffee://","label":"代点瑞幸 · 小黄油拿铁","detail":"西铁营店 · 自动选店加购，结算页交由你付款"}`（`channel` 支持 `auto` / `app` / `delivery` / `wechat_miniprogram`）
   直接基于这些文件自然回复，**不要向用户播报文件名或排查过程**。
 
 - **登记或更新提醒**：用 `read` 读取 `~/.openclaw/workspace/cca/reminders.json`（若不存在则按 `{"items":[]}` 创建），向 `items` 数组追加或修改条目后写回：

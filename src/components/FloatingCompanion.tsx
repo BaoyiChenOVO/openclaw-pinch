@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { CompanionMood, OrbSkinId } from '../types/cca';
 import { CompanionOrb } from './CompanionOrb';
 
@@ -47,11 +47,11 @@ export const FloatingCompanion: React.FC<FloatingCompanionProps> = ({
         <div className="cca-floating-companion-pill">
           <button
             type="button"
-            className="flex items-center gap-2 bg-transparent border-0 p-0 text-left min-w-0 flex-1 text-[var(--text)]"
+            className="flex items-center gap-1.5 bg-transparent border-0 p-0 text-left min-w-0 flex-1 text-[var(--text)]"
             onClick={onPress}
           >
             <CompanionOrb size="xs" mood={mood} skin={skin} showFace={showFace} />
-            <span className="text-[12.5px] font-medium truncate pr-1">{label}</span>
+            <span className="text-[12.5px] font-medium truncate pr-0.5">{label}</span>
           </button>
           <button
             type="button"
@@ -62,7 +62,7 @@ export const FloatingCompanion: React.FC<FloatingCompanionProps> = ({
               setCollapsed(true);
             }}
           >
-            <ChevronLeft size={13} />
+            <ChevronRight size={13} />
           </button>
         </div>
       )}

@@ -1999,6 +1999,11 @@ export function App() {
         ? '旁聊思考中…'
         : '旁聊回复中…'
       : companionStatusLabel;
+  const showFloatingCompanion =
+    !openPlugin &&
+    !activeSideChat &&
+    tab !== 'home' &&
+    (isMainStreaming || hasStreamingSideChat || activeTaskCount > 0);
   const titleKey = openPlugin
     ? `plugin-${openPlugin.id}`
     : tab === 'home'
@@ -2187,7 +2192,7 @@ export function App() {
             >
               <SquarePen size={16} />
             </button>
-          ) : activeTaskCount > 0 && tab !== 'tasks' ? (
+          ) : activeTaskCount > 0 && tab !== 'tasks' && !showFloatingCompanion ? (
             <button
               type="button"
               className="px-2.5 py-1.5 rounded-full bg-[var(--ok-soft)] text-[var(--ok)] border-0 text-[12px] font-semibold flex items-center gap-1.5 cca-pop-in cca-card-press"
@@ -2395,12 +2400,7 @@ export function App() {
 
       {/* dsh-Go style collapsible floating companion pill when active off Home */}
       <FloatingCompanion
-        visible={
-          !openPlugin &&
-          !activeSideChat &&
-          tab !== 'home' &&
-          (isMainStreaming || hasStreamingSideChat || activeTaskCount > 0)
-        }
+        visible={showFloatingCompanion}
         mood={floatingCompanionMood}
         skin={companionSkin}
         showFace={companionFace}

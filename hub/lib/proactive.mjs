@@ -1398,7 +1398,7 @@ export async function extractRemindersFromChat(userText, assistantText, nowIso) 
     '规则：如果没有值得在未来提醒的事项，或时间已经过去（非重复提醒），或只是泛泛闲聊，输出 {"items":[]}。',
   ].filter(Boolean).join('\n');
 
-  const raw = await callOpenClaw(prompt, 'cca-proactive-extract', 60_000);
+  const raw = await callOpenClaw(prompt, `cca-proactive-extract-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, 60_000);
   const cleaned = String(raw || '').replace(/```json\s*/gi, '').replace(/```/g, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
@@ -1528,7 +1528,7 @@ async function drainBackgroundQueue() {
           '4. 如果是广告、普通闲聊、验证码或无需记录的通知且无订阅插件需要写入，直接回复 SKIP。',
         ].filter(Boolean).join('\n');
       }
-      const reply = await callOpenClaw(prompt, 'cca-background', 300_000);
+      const reply = await callOpenClaw(prompt, `cca-background-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, 300_000);
       console.log(`[cca-hub] bg event processed (${job.kind}): ${reply.replace(/\s+/g, ' ').slice(0, 240)}`);
     } catch (err) {
       console.error('[cca-hub] bg event error:', err.message);

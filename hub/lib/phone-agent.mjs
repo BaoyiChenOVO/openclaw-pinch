@@ -1,6 +1,45 @@
-import { OPENCLAW_URL } from './config.mjs';
+import fs from 'node:fs/promises';
+import { OPENCLAW_CONFIG, OPENCLAW_URL } from './config.mjs';
 import { broadcastSse } from './sse.mjs';
 import { getAuthToken } from './utils.mjs';
+
+let directConfigCache = null;
+let directConfigCacheAt = 0;
+
+async function resolveDirectVisionTarget(modelOverride) {
+  try {
+    const now = Date.now();
+    if (!directConfigCache || now - directConfigCacheAt > 30_000) {
+      const raw = await fs.readFile(OPENCLAW_CONFIG, 'utf8');
+      directConfigCache = JSON.parse(raw);
+      directConfigCacheAt = now;
+    }
+    const cfg = directConfigCache;
+    const override = String(modelOverride || '').trim();
+    const modelDef = cfg?.agents?.defaults?.model;
+    const primary = typeof modelDef === 'string' ? modelDef : String(modelDef?.primary || '').trim();
+    const targetRef = override.includes('/') ? override : primary;
+    const slashIdx = targetRef.indexOf('/');
+    if (slashIdx <= 0) return null;
+
+    const providerName = targetRef.slice(0, slashIdx).trim();
+    const modelId = targetRef.slice(slashIdx + 1).trim();
+    if (!providerName || !modelId) return null;
+
+    const provider = cfg?.models?.providers?.[providerName];
+    if (!provider?.baseUrl) return null;
+    if (provider.api && provider.api !== 'openai-completions') return null;
+
+    return {
+      url: String(provider.baseUrl).replace(/\/+$/, '') + '/chat/completions',
+      apiKey: String(provider.apiKey || '').trim(),
+      model: modelId,
+      label: `${providerName}/${modelId}`,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const PAYMENT_PACKAGE_RE =
   /com\.eg\.android\.AlipayGphone|com\.unionpay|com\.mipay\.wallet|com\.huawei\.wallet|com\.nearme\.wallet|com\.vivo\.wallet/i;
@@ -268,35 +307,32 @@ export function buildPhoneAgentMessages(payload = {}) {
   } = payload;
 
   const isWechat = packageName === 'com.tencent.mm';
+  const isDelivery =
+    channel === 'delivery' ||
+    packageName === 'com.sankuai.meituan.takeoutnew' ||
+    packageName === 'com.sankuai.meituan' ||
+    packageName === 'me.ele';
   const targetMini = miniProgramName || brand || '目标小程序';
 
+  const channelGuide = isWechat
+    ? `微信内：首页可下滑 (500,220->500,780) 拉出最近小程序，或点搜索进入「${targetMini}」。`
+    : isDelivery
+      ? '外卖软件内：先搜品牌/门店→进匹配门店→选商品与规格加购→去结算→立刻 handoff_payment。'
+      : '遇到广告/领券弹窗先关（×/跳过）。';
+
   const systemPrompt = [
-    '你是运行在安卓手机上的 GUI 代点单助手 CCA。请根据当前屏幕截图和可见控件列表，输出下一步唯一动作。',
-    '【坐标规范】',
-    '- 所有坐标均为 0..1000 的归一化整数（左上角 0,0，右下角 1000,1000）。',
-    '【核心目标】',
-    '- 帮用户选好指定品牌、门店、商品及规格（杯型/温度/甜度等），加入购物车并进入「确认订单 / 结算页」。',
-    '- 绝对红线：严禁点击任何支付/提交订单/立即付款/确认支付/微信支付/支付宝支付/免密支付/立即买单按钮！',
-    '- 只要当前屏幕已经是「确认订单 / 结算页」（能看到门店、商品、价格以及付款或提交订单按钮），立刻返回 action="handoff_payment"，把付款交还给用户亲自核对和确认。',
-    '- 「去结算」「选好了」「加入购物车」「确认门店」「确定」「选规格」「搜索」是可以点击的正常流程按钮。',
-    isWechat
-      ? `【微信小程序指引】当前在微信内：若仍在聊天列表首页，可下滑手势 (x:500,y:220 -> x2:500,y2:780) 拉出最近小程序，或点右上角搜索打开「${targetMini}」小程序。`
-      : '【页面处理】遇到开屏广告、领券弹窗、活动浮层时先点关闭（× / 跳过 / 暂不领取）。',
-    '- 若遇到登录页、图形/滑块验证码、地址/定位异常无法确定门店，或连续无进展，返回 action="need_user" 并在 statusText 简短说明原因。',
-    '【严格输出格式】',
-    '- 只输出一个合法 JSON 对象，不要 markdown 代码块，不要任何多余解释。',
-    '- 可选 action：tap / swipe / input / back / wait / handoff_payment / done / need_user。',
-    '- 示例：',
-    '  {"action":"tap","x":520,"y":680,"targetText":"去结算","statusText":"正在前往结算页…","reason":"已加购目标商品"}',
-    '  {"action":"swipe","x":500,"y":760,"x2":500,"y2":280,"statusText":"正在下滑查找商品…","reason":"当前屏未看到目标饮品"}',
-    '  {"action":"input","x":420,"y":120,"text":"小黄油拿铁","submit":true,"statusText":"正在搜索小黄油拿铁…","reason":"在搜索框输入商品"}',
-    '  {"action":"handoff_payment","statusText":"已到结算页，请亲自付款","reason":"已核对门店与商品，停在支付前"}',
-    '  {"action":"need_user","statusText":"需要你先登录账号","reason":"检测到登录拦截"}',
-    '  {"action":"wait","waitMs":1200,"statusText":"等待页面加载…","reason":"正在跳转"}',
+    '你是安卓 GUI 代点单助手 CCA。根据截图和控件输出下一步唯一动作 JSON（不要 markdown/解释）。',
+    '坐标为 0..1000 归一化整数（左上 0,0，右下 1000,1000）。',
+    '目标：选好品牌/门店/商品/规格，加购并进入确认订单/结算页。',
+    '红线：严禁点击任何支付/提交订单/立即付款/确认支付/微信支付/支付宝支付/免密支付/立即买单按钮；已到结算页立刻返回 action="handoff_payment"。',
+    '搜索输入框请用 1 步完成：{"action":"input","x":..,"y":..,"text":"...","submit":true,"statusText":"...","reason":"..."}（不要拆成先点再输入）。',
+    channelGuide,
+    '登录/验证码/无法定位/卡住返回 action="need_user"。',
+    '可选 action：tap / swipe / input / back / wait / handoff_payment / done / need_user。',
   ].join('\n');
 
   const compactHistory = (Array.isArray(history) ? history : [])
-    .slice(-8)
+    .slice(-6)
     .map((h, i) => {
       const a = normalizeText(h?.action || '', 20);
       const t = normalizeText(h?.targetText || h?.text || h?.statusText || '', 36);
@@ -307,7 +343,7 @@ export function buildPhoneAgentMessages(payload = {}) {
     });
 
   const compactNodes = (Array.isArray(uiNodes) ? uiNodes : [])
-    .slice(0, 60)
+    .slice(0, 45)
     .map((n) => {
       const label = normalizeText(n?.text || n?.desc || '', 32);
       const b = Array.isArray(n?.bounds) && n.bounds.length === 4 ? n.bounds.join(',') : '';
@@ -442,42 +478,87 @@ export async function decideNextPhoneStep(payload = {}, { modelOverride } = {}) 
     return { ok: true, decision, guardrailTriggered: true };
   }
 
-  const token = await getAuthToken();
+  const startedAt = Date.now();
   const messages = buildPhoneAgentMessages(payload);
-  const resp = await fetch(`${OPENCLAW_URL}/v1/chat/completions`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(45_000),
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(modelOverride ? { 'x-openclaw-model': modelOverride } : {}),
-    },
-    body: JSON.stringify({
-      model: 'openclaw',
-      stream: false,
-      temperature: 0.1,
-      user: 'cca-phone-agent',
-      messages,
-    }),
-  });
+  let content = '';
+  let via = 'gateway';
 
-  const text = await resp.text();
-  if (!resp.ok) {
-    throw Object.assign(
-      new Error(`OpenClaw HTTP ${resp.status}: ${text.slice(0, 180)}`),
-      { status: 502 }
-    );
+  const directTarget = await resolveDirectVisionTarget(modelOverride);
+  if (directTarget) {
+    try {
+      const directResp = await fetch(directTarget.url, {
+        method: 'POST',
+        signal: AbortSignal.timeout(30_000),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(directTarget.apiKey ? { Authorization: `Bearer ${directTarget.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: directTarget.model,
+          stream: false,
+          temperature: 0.1,
+          max_tokens: 600,
+          messages,
+        }),
+      });
+      const directText = await directResp.text();
+      if (!directResp.ok) {
+        throw new Error(`HTTP ${directResp.status}: ${directText.slice(0, 160)}`);
+      }
+      const parsed = JSON.parse(directText);
+      const msg = parsed?.choices?.[0]?.message;
+      content = String(msg?.content || msg?.reasoning_content || '').trim();
+      if (!content) {
+        throw new Error('empty direct response content');
+      }
+      via = `direct(${directTarget.label})`;
+    } catch (err) {
+      console.warn(`[cca-hub] [phone-agent] direct call failed (${directTarget.label}): ${err?.message || err}; falling back to gateway`);
+      content = '';
+    }
   }
 
-  let content = text;
-  try {
-    const parsed = JSON.parse(text);
-    content = String(parsed?.choices?.[0]?.message?.content || '').trim();
-  } catch {
-    content = text.trim();
+  if (!content) {
+    const token = await getAuthToken();
+    const resp = await fetch(`${OPENCLAW_URL}/v1/chat/completions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(45_000),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(modelOverride ? { 'x-openclaw-model': modelOverride } : {}),
+      },
+      body: JSON.stringify({
+        model: 'openclaw',
+        stream: false,
+        temperature: 0.1,
+        user: `cca-phone-agent-${sessionId}-${step}-${Date.now()}`,
+        messages,
+      }),
+    });
+
+    const text = await resp.text();
+    if (!resp.ok) {
+      throw Object.assign(
+        new Error(`OpenClaw HTTP ${resp.status}: ${text.slice(0, 180)}`),
+        { status: 502 }
+      );
+    }
+
+    content = text;
+    try {
+      const parsed = JSON.parse(text);
+      const msg = parsed?.choices?.[0]?.message;
+      content = String(msg?.content || msg?.reasoning_content || '').trim();
+    } catch {
+      content = text.trim();
+    }
   }
 
   let decision = parseAgentDecisionJson(content);
+  console.log(
+    `[cca-hub] [phone-agent] step=${step}/${maxSteps} via=${via} ${Date.now() - startedAt}ms -> ${decision.action}${decision.targetText ? ' ' + decision.targetText : ''}`
+  );
   let guardrailTriggered = false;
 
   const postCheck = isPaymentActionBlocked({

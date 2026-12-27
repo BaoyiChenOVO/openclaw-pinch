@@ -173,7 +173,7 @@ export async function runBriefing(kind = 'manual', push = true) {
       ...parts,
     ].join('\n');
 
-    const summary = await callOpenClaw(prompt, `cca-briefing-${kind}`, 120_000);
+    const summary = await callOpenClaw(prompt, `cca-briefing-${kind}-${Date.now()}`, 120_000);
     const item = {
       id: `brief-${Date.now()}`,
       kind,
