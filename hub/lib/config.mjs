@@ -6,7 +6,7 @@ import os from 'node:os';
 export const HOST = '127.0.0.1';
 export const PORT = Number(process.env.CCA_HUB_PORT || 18791);
 export const HOME = os.homedir();
-export const WORKSPACE_ROOT = path.join(HOME, '.openclaw', 'workspace');
+export const WORKSPACE_ROOT = process.env.OPENCLAW_WORKSPACE || path.join(HOME, '.openclaw', 'workspace');
 export const OPENCLAW_CONFIG = process.env.OPENCLAW_CONFIG || path.join(HOME, '.openclaw', 'openclaw.json');
 export const OPENCLAW_URL = process.env.OPENCLAW_URL || 'http://127.0.0.1:18790';
 export const OPENCLAW_BIN = process.env.OPENCLAW_BIN || 'openclaw';
@@ -284,6 +284,7 @@ export const VM_POST_TASK_GRACE_MS = Number(process.env.CCA_VM_TASK_GRACE_MS || 
 
 export async function ensureDirs() {
   await Promise.all([
+    fs.mkdir(WORKSPACE_ROOT, { recursive: true }),
     fs.mkdir(PLUGINS_DIR, { recursive: true }),
     fs.mkdir(PLUGIN_DATA_DIR, { recursive: true }),
     fs.mkdir(INBOX_DONE_DIR, { recursive: true }),

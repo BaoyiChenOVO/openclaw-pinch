@@ -54,6 +54,7 @@ async function main() {
       CCA_ROOT: ccaRoot,
       CCA_APK_DIR: path.join(tmpDir, 'apk'),
       CCA_PROACTIVE_INTERVAL_MS: '3600000',
+      OPENCLAW_WORKSPACE: path.join(tmpDir, 'workspace'),
       OPENCLAW_CONFIG: ocConfigPath,
       OPENCLAW_URL: 'http://127.0.0.1:19999',
       OPENCLAW_CDP_URL: 'http://127.0.0.1:19998',
