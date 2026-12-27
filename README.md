@@ -15,6 +15,10 @@
   - **取餐码锁屏大字置顶**：一键把取茶/取餐码推送到锁屏大字通知
   - 原生闹钟、倒计时、系统日历读写、前台定位（**WGS-84 → GCJ-02** 自动纠偏）与系统分享面板直达
   - 媒体控制条（适配网易云音乐 `MediaSession`）与常见国内 App DeepLink（淘宝、美团、高德、滴滴、12306、飞书等）
+- **真机无障碍代点单（品牌 App & 微信小程序）**
+  - 通过 Android `AccessibilityService` + 视觉决策自动在独立 App（瑞幸、美团、饿了么、喜茶、星巴克等）或微信小程序中选门店、商品与规格并加入购物车
+  - 仅在用户主动点击聊天卡片「开始代点单」后启动，顶部悬浮胶囊实时显示步骤并支持一键「停止接管」，切走前台自动让权
+  - **双层支付硬熔断**（Android 原生 + Hub 服务端）：拦截收银台与支付按钮点击，到达结算/付款页自动停下并震动提醒，交由人核对并亲自付款
 - **主动关怀引擎（Proactive）**
   - 早间天气与带伞提醒、突发降雨预警、晚安早睡、晚间未取快递汇总、久坐喝水护眼，支持免打扰时段
   - 对话中随口提到的日程/约定/还款自动登记为跟踪提醒，临近前主动推送
@@ -51,6 +55,7 @@ flowchart LR
 
 - **纯自托管本地优先**：短信、通知、日历、定位、插件数据仅同步到你自己部署的 CCA Hub（默认监听 `127.0.0.1:18791`），无任何第三方统计或遥测。
 - **默认过滤验证码 / OTP**：短信/通知在客户端与 Hub 双端默认识别并拦截包含验证码、动态密码、校验码、OTP 的敏感消息。
+- **代点单安全护栏（无障碍）**：未主动触发时完全静默；执行期原生硬编码拦截收银台页面与支付按钮，绝不自动完成付款。
 - **鉴权保护**：除带 HMAC 短签名下载链接的 `/dl` 外，所有 `/api/*` 接口均校验 OpenClaw Gateway Bearer Token。
 - **沙箱隔离**：微插件运行在 `sandbox="allow-scripts"` 且严格 CSP 的 `iframe` 中，禁止直连外网。
 
@@ -152,7 +157,7 @@ npm run dev
 ├── examples/plugins/         # 脱敏示例微插件 (water-tracker, sms-assistant)
 ├── hub/
 │   ├── connectors/           # 高德、和风天气、飞书、快递100、GitHub/RSS/Steam
-│   ├── lib/                  # 模块化核心（config/sse/openclaw/plugins/inbox/proactive/vm/tasks/sentinel/uploads/apk/link-reader）
+│   ├── lib/                  # 模块化核心（config/sse/openclaw/plugins/inbox/proactive/phone-agent/vm/tasks/sentinel/uploads/apk/link-reader）
 │   ├── routes/api.mjs        # HTTP API 路由分发
 │   └── server.mjs            # Hub 入口
 ├── scripts/                  # build-apk / release-meta / setup-openclaw / smoke-test

@@ -14,6 +14,10 @@ English | [中文](README.md)
   - Extracts parcel pickup codes, locker/food-pickup codes, travel itineraries, and bills from SMS/notifications (OTP filtered by default)
   - Large-text lock-screen notification pinning for food/drink pickup codes
   - Native alarms, timers, calendar R/W, foreground location (**WGS-84 → GCJ-02** conversion), Android Share Sheet receiver, MediaSession controls, and deep links for major Chinese apps
+- **Android Accessibility Phone-Order Agent (Native Apps & WeChat Mini Programs)**
+  - Uses Android `AccessibilityService` + vision decisions to pick stores, items, and specs inside native apps (Luckin, Meituan, Ele.me, Heytea, Starbucks, etc.) with automatic WeChat Mini Program fallback
+  - Never auto-runs: starts only after an explicit tap on the chat action card, shows a top floating pill with one-tap stop control, and auto-yields if the user switches away
+  - **Dual-layer hard payment guardrail** (Android native + Hub server): blocks cashier screens and payment buttons, stopping at checkout so you review and pay personally
 - **Proactive Care Engine**
   - Morning weather & umbrella reminders, sudden rain alerts, bedtime nudges, evening uncollected-parcel summaries, hydration reminders, and quiet hours
   - Automatically tracks dates/deadlines mentioned casually in chat
@@ -49,6 +53,7 @@ flowchart LR
 
 - **Self-hosted & local-first**: All SMS, notifications, calendars, locations, and plugin data stay on your own CCA Hub (`127.0.0.1:18791` by default). Zero telemetry.
 - **OTP filtering by default**: Verification codes / OTP messages are filtered on both client and Hub.
+- **Phone-order payment guardrail**: The accessibility agent stays dormant unless explicitly triggered, and native code hard-blocks cashier screens and payment taps so orders are never paid automatically.
 - **Token-protected API**: Every `/api/*` endpoint requires the OpenClaw Gateway Bearer token (except HMAC-signed `/dl` APK links).
 - **Strict plugin sandbox**: Mini-plugins execute in `sandbox="allow-scripts"` iframes with `connect-src 'none'` CSP.
 
