@@ -257,9 +257,20 @@ export const ConnectorConfigPanel: React.FC<ConnectorConfigPanelProps> = ({
                   setMsg({ ok: false, text: loc.error || '暂时无法获取定位' });
                   return;
                 }
-                const r = await regeoLocation(settings, loc).catch(() => null);
+                let regeoErr = '';
+                const r = await regeoLocation(settings, loc).catch((err) => {
+                  regeoErr = err instanceof Error ? err.message : '';
+                  return null;
+                });
                 const addr = [r?.location?.city, r?.location?.district].filter(Boolean).join(' ') || r?.location?.formattedAddress;
-                setMsg({ ok: true, text: addr ? `定位成功：${addr}` : `定位成功：${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}` });
+                const regeoNote = r?.error || regeoErr;
+                if (addr) {
+                  setMsg({ ok: true, text: `定位成功：${addr}` });
+                } else if (regeoNote) {
+                  setMsg({ ok: false, text: `已获取坐标 ${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}，但高德逆地理失败：${regeoNote}` });
+                } else {
+                  setMsg({ ok: true, text: `定位成功：${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}` });
+                }
               } finally {
                 setTesting(false);
               }
