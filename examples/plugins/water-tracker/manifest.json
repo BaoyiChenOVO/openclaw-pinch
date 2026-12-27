@@ -1,0 +1,11 @@
+{
+  "id": "water-tracker",
+  "name": "喝水打卡",
+  "description": "记录今日喝水杯数，自动按日期归零",
+  "version": "1.1.0",
+  "placement": "page",
+  "icon": "💧",
+  "permissions": [],
+  "author": "OpenClaw",
+  "entry": "index.html"
+}

@@ -1,0 +1,578 @@
+<style>
+  .sa-page { min-height: 100vh; width: 100%; padding: 14px 16px calc(92px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 12px; }
+  .sa-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .sa-title { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2; }
+  .sa-desc { margin-top: 6px; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+  .sa-refresh { flex-shrink: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow-card); }
+  .sa-refresh:active { opacity: 0.7; }
+  .sa-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .sa-add { border: 1px solid transparent; background: var(--ink-primary); color: var(--surface); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow-card); }
+  .sa-add:active { opacity: 0.7; }
+  .sa-form { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-card); padding: 12px; display: none; flex-direction: column; gap: 8px; }
+  .sa-form.show { display: flex; }
+  .sa-input, .sa-textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--border); background: var(--surface-elevated); color: var(--text); border-radius: 14px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none; }
+  .sa-textarea { min-height: 84px; resize: none; line-height: 1.5; }
+  .sa-form-row { display: flex; justify-content: flex-end; gap: 8px; }
+  .sa-summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .sa-stat { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 12px; box-shadow: var(--shadow-card); min-width: 0; }
+  .sa-stat-num { font-size: 22px; font-weight: 750; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sa-stat-label { margin-top: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+  .sa-chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .sa-chips::-webkit-scrollbar { display: none; }
+  .sa-chip { flex-shrink: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .sa-chip.on { border-color: transparent; background: var(--ink-primary); color: var(--surface); }
+  .sa-chip:active { transform: scale(0.97); }
+  .sa-hint { font-size: 12px; color: var(--text-muted); padding-left: 2px; }
+  .sa-list { display: flex; flex-direction: column; gap: 10px; }
+  .sa-swipe { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.22s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, transform 0.2s ease; }
+  .sa-swipe.collapse { grid-template-rows: 0fr; opacity: 0; transform: translateX(-14px) scale(0.97); }
+  .sa-swipe-inner { position: relative; min-height: 0; overflow: hidden; border-radius: 20px; }
+  .sa-swipe-bg { position: absolute; inset: 0; border-radius: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding-right: 20px; background: linear-gradient(135deg, #fb7185, #ef4444 55%, #dc2626); color: #fff; opacity: 0; pointer-events: none; }
+  .sa-swipe-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); font-size: 14px; transform: scale(0.6); transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .sa-swipe-txt { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
+  .sa-card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 14px; box-shadow: var(--shadow-card); transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.28s ease; touch-action: pan-y; }
+  .sa-card.dragging { transition: none; }
+  .sa-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .sa-src { font-size: 12px; font-weight: 600; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sa-time { flex-shrink: 0; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .sa-body { font-size: 14px; line-height: 1.55; color: var(--text); word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sa-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .sa-tag { font-size: 12px; font-weight: 650; border-radius: 999px; padding: 4px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sa-tag-pickup { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .sa-tag-money { background: color-mix(in srgb, #f59e0b 16%, transparent); color: #d97706; }
+  .sa-tag-code { background: color-mix(in srgb, #3b82f6 16%, transparent); color: #2563eb; }
+  .sa-tag-other { background: var(--surface-elevated); color: var(--text-muted); }
+  .sa-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .sa-btn { border: 1px solid var(--border); background: var(--surface-elevated); color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .sa-btn:active { transform: scale(0.97); opacity: 0.8; }
+  .sa-btn-primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+  .sa-empty { padding: 28px 10px; text-align: center; font-size: 13px; line-height: 1.7; color: var(--text-muted); }
+  .sa-empty b { color: var(--text); font-weight: 650; }
+  .sa-loading { padding: 28px 10px; text-align: center; font-size: 13px; color: var(--text-muted); }
+  .sa-del-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 0; }
+  .sa-del-title { font-size: 13px; font-weight: 650; color: var(--text); }
+  .sa-del-sub { font-size: 12px; color: var(--text-muted); }
+  .sa-restore { border-color: transparent; background: var(--ink-primary); color: var(--surface); }
+</style>
+
+<div class="sa-page">
+  <div class="sa-head">
+    <div>
+      <div class="sa-title">短信助手</div>
+      <div class="sa-desc">只记录快递和消费短信，向左划掉已处理的消息。</div>
+    </div>
+    <div class="sa-head-actions">
+      <button class="sa-add" id="sa-add-toggle" type="button">+ 补录</button>
+      <button class="sa-refresh" id="sa-refresh" type="button">刷新</button>
+    </div>
+  </div>
+
+  <div class="sa-summary">
+    <div class="sa-stat"><div class="sa-stat-num" id="sa-stat-pickup">0</div><div class="sa-stat-label">取件码</div></div>
+    <div class="sa-stat"><div class="sa-stat-num" id="sa-stat-money">¥0</div><div class="sa-stat-label">消费合计</div></div>
+  </div>
+
+  <div class="sa-chips" id="sa-chips">
+    <button class="sa-chip on" data-filter="all" type="button">全部</button>
+    <button class="sa-chip" data-filter="pickup" type="button">取件码</button>
+    <button class="sa-chip" data-filter="money" type="button">消费</button>
+    <button class="sa-chip" data-filter="deleted" type="button">已删除</button>
+  </div>
+
+  <div class="sa-form" id="sa-form">
+    <input class="sa-input" id="sa-form-src" placeholder="发送方 / 快递公司（可不填）">
+    <textarea class="sa-textarea" id="sa-form-body" placeholder="粘贴取件消息内容，例如：您有快递待取，取件码为 1234，幸福小区东门驿站"></textarea>
+    <div class="sa-form-row">
+      <button class="sa-btn" id="sa-form-cancel" type="button">取消</button>
+      <button class="sa-btn sa-btn-primary" id="sa-form-save" type="button">保存</button>
+    </div>
+  </div>
+
+  <div class="sa-list" id="sa-list"></div>
+</div>
+
+<script>
+  (function () {
+    var DELETED_KEY = 'sa_deleted_v1';
+    var MANUAL_KEY = 'sa_manual_v1';
+    var state = { items: [], deleted: [], manual: [], filter: 'all', loading: true, error: null };
+    var listEl = document.getElementById('sa-list');
+    var chipsEl = document.getElementById('sa-chips');
+    var statPickup = document.getElementById('sa-stat-pickup');
+    var statMoney = document.getElementById('sa-stat-money');
+
+    var TAG_LABEL = { pickup: '取件码', money: '消费' };
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+
+    function fmtTime(ts) {
+      if (!ts) return '';
+      var d = new Date(ts);
+      if (isNaN(d.getTime())) return '';
+      var now = new Date();
+      var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      if (sameDay) return pad(d.getHours()) + ':' + pad(d.getMinutes());
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+
+    function toTime(v) {
+      if (!v) return 0;
+      if (typeof v === 'number') return v < 1e12 ? v * 1000 : v;
+      var t = Date.parse(v);
+      return isNaN(t) ? 0 : t;
+    }
+
+    function hashStr(s) {
+      var h = 5381;
+      for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+      return 'k' + (h >>> 0).toString(36);
+    }
+
+    function itemKey(it) {
+      return hashStr(String(it.src || '') + '|' + String(it.head || '') + '|' + String(it.body || '') + '|' + String(it.time || 0));
+    }
+
+    function detect(text) {
+      var tags = [];
+      var code = null;
+      var amount = null;
+      var t = String(text || '');
+
+      if (/取件码|取货码|取件号|驿站|快递柜|丰巢|菜鸟|兔喜|驿小哥|快递|包裹|取件/.test(t)) {
+        tags.push('pickup');
+        var m = t.match(/(?:取件码|取件凭证)(?:为|是|：|:)?\s*(?:[:：])?\s*([A-Za-z0-9][A-Za-z0-9\-]{1,24})/)
+          || t.match(/\b(\d{1,2}-\d{1,2}-\d{2,5})\b/)
+          || t.match(/凭\s*([A-Za-z0-9\-]{3,10})\s*(?:来|去)?取/)
+          || t.match(/[（(]([A-Za-z0-9\-]{4,14})[）)]/);
+        if (m) code = m[1];
+      }
+
+      if (/[¥￥]|人民币|RMB|CNY|消费|支付|付款|扣款|支出|交易|账单|还款/.test(t)) {
+        var a = t.match(/(?:人民币|¥|￥|RMB|CNY)\s*([0-9]+(?:\.[0-9]{1,2})?)/i)
+          || t.match(/([0-9]+(?:\.[0-9]{1,2})?)\s*元/)
+          || t.match(/(?:消费|支付|付款|扣款|支出|金额)[^0-9]{0,8}([0-9]+(?:\.[0-9]{1,2})?)/);
+        if (a) {
+          amount = parseFloat(a[1]);
+          tags.push('money');
+        } else if (/消费|支付|付款|扣款|支出|账单|还款/.test(t)) {
+          tags.push('money');
+        }
+      }
+
+      tags = tags.filter(function (x, i) { return tags.indexOf(x) === i; });
+      return { tags: tags, code: code, amount: amount };
+    }
+
+    function normalize(raw) {
+      var arr = [];
+      if (Array.isArray(raw)) arr = raw;
+      else if (raw && Array.isArray(raw.items)) arr = raw.items;
+      else if (raw && Array.isArray(raw.data)) arr = raw.data;
+      else if (raw && Array.isArray(raw.events)) arr = raw.events;
+      else if (raw && Array.isArray(raw.list)) arr = raw.list;
+
+      return arr.map(function (it, idx) {
+        it = it || {};
+        var src = it.appName || it.app || it.packageName || it.sender || it.source || it.title || '短信';
+        var body = it.body || it.text || it.content || it.message || it.summary || it.snippet || '';
+        var head = it.title && body && it.title !== src ? it.title : '';
+        var full = String((head ? head + ' ' : '') + body);
+        var d = detect(full);
+        return {
+          id: it.id || ('evt-' + idx),
+          src: String(src),
+          head: String(head),
+          body: String(body),
+          time: toTime(it.time || it.timestamp || it.receivedAt || it.at || it.date || it.createdAt),
+          tags: d.tags,
+          code: d.code,
+          amount: d.amount,
+          isSms: /sms|mms|短信|信息|message/i.test(String(it.type || '') + ' ' + src + ' ' + (it.packageName || ''))
+        };
+      }).filter(function (it) { return it.tags.indexOf('pickup') > -1 || it.tags.indexOf('money') > -1; })
+      .map(function (it) { it.key = itemKey(it); return it; })
+      .sort(function (a, b) { return b.time - a.time; });
+    }
+
+    function copyText(t) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(function () { cca.toast('已复制'); }, function () { fallbackCopy(t); });
+      } else {
+        fallbackCopy(t);
+      }
+    }
+
+    function fallbackCopy(t) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = t;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        cca.toast(ok ? '已复制' : '复制失败');
+      } catch (e) {
+        cca.toast('复制失败');
+      }
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function deletedSet() {
+      var s = {};
+      state.deleted.forEach(function (d) { s[d.key] = true; });
+      return s;
+    }
+
+    function tagHtml(it) {
+      return it.tags.map(function (t) {
+        var label = TAG_LABEL[t] || t;
+        if (t === 'pickup' && it.code) label = '取件码 ' + it.code;
+        else if (t === 'money' && it.amount) label = '消费 ¥' + it.amount;
+        return '<span class="sa-tag sa-tag-' + t + '">' + esc(label) + '</span>';
+      }).join('');
+    }
+
+    function cardHtml(it, deletedView) {
+      var actions = '';
+      if (deletedView) {
+        actions += '<button class="sa-btn sa-btn-primary sa-restore" type="button" data-restore="' + esc(it.key) + '">恢复</button>';
+        actions += '<button class="sa-btn" type="button" data-purge="' + esc(it.key) + '">彻底删除</button>';
+      } else {
+        if (it.code) actions += '<button class="sa-btn sa-btn-primary" type="button" data-copy="' + esc(it.code) + '">复制 ' + esc(it.code) + '</button>';
+        if (it.tags.indexOf('pickup') > -1) actions += '<button class="sa-btn" type="button" data-remind="' + esc(it.key) + '">提醒取件</button>';
+        actions += '<button class="sa-btn" type="button" data-copyfull="' + esc(it.key) + '">复制全文</button>';
+      }
+      var card = '<div class="sa-card" data-key="' + esc(it.key) + '">'
+        + '<div class="sa-card-head"><div class="sa-src">' + esc(it.src) + (it.isSms ? ' · 短信' : '') + '</div>'
+        + '<div class="sa-time">' + esc(fmtTime(it.time)) + '</div></div>'
+        + (it.head ? '<div class="sa-time" style="margin-bottom:4px">' + esc(it.head) + '</div>' : '')
+        + '<div class="sa-body">' + esc(it.body || it.head) + '</div>'
+        + '<div class="sa-tags">' + tagHtml(it) + '</div>'
+        + '<div class="sa-actions">' + actions + '</div>'
+        + '</div>';
+      if (deletedView) return card;
+      return '<div class="sa-swipe"><div class="sa-swipe-inner">'
+        + '<div class="sa-swipe-bg"><span class="sa-swipe-ico">🗑</span><span class="sa-swipe-txt">划掉</span></div>'
+        + card + '</div></div>';
+    }
+
+    function bindSwipe(card) {
+      var wrap = card.closest('.sa-swipe');
+      var bg = wrap ? wrap.querySelector('.sa-swipe-bg') : null;
+      var ico = wrap ? wrap.querySelector('.sa-swipe-ico') : null;
+      var startX = 0, startY = 0, dx = 0, dragging = false, decided = false, armed = false;
+
+      function resetLook() {
+        if (bg) bg.style.opacity = '0';
+        if (ico) ico.style.transform = 'scale(0.6)';
+      }
+
+      function setProgress(px) {
+        var p = Math.max(0, Math.min(1, -px / 110));
+        if (bg) bg.style.opacity = String(Math.min(1, p * 1.15));
+        if (ico) ico.style.transform = 'scale(' + (0.6 + p * 0.45).toFixed(3) + ') rotate(' + (-p * 10).toFixed(1) + 'deg)';
+        var over = px < -110 ? (px + 110) * 0.28 : 0;
+        card.style.transform = 'translateX(' + (Math.max(-110, px) + over) + 'px) rotate(' + (Math.min(0, px) / 60).toFixed(2) + 'deg) scale(0.985)';
+      }
+
+      function snapBack() {
+        card.style.transition = 'transform 0.48s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.32s ease';
+        card.style.transform = '';
+        card.style.opacity = '';
+        resetLook();
+      }
+
+      function cancelDrag() {
+        dragging = false;
+        card.classList.remove('dragging');
+        card.style.transition = 'transform 0.2s ease, opacity 0.2s ease';
+        card.style.transform = '';
+        card.style.opacity = '';
+        resetLook();
+      }
+
+      function flyOut(key) {
+        var item = state.items.filter(function (x) { return x.key === key; })[0];
+        if (item && !state.deleted.some(function (d) { return d.key === key; })) {
+          state.deleted.push({ key: key, item: item, at: Date.now() });
+          scheduleSave();
+        }
+        card.style.transition = 'transform 0.2s cubic-bezier(0.3, 0.7, 0.3, 1), opacity 0.16s ease';
+        card.style.transform = 'translateX(-112%) rotate(-2.5deg) scale(0.97)';
+        card.style.opacity = '0';
+        if (bg) bg.style.opacity = '1';
+        setTimeout(function () {
+          if (wrap) wrap.classList.add('collapse');
+        }, 70);
+        setTimeout(function () {
+          if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          var del = deletedSet();
+          var active = state.items.filter(function (x) { return !del[x.key]; });
+          renderStats(active);
+          if (state.filter !== 'deleted' && !listEl.querySelector('.sa-swipe')) render();
+        }, 290);
+      }
+
+      card.addEventListener('touchstart', function (e) {
+        if (e.touches.length !== 1) return;
+        var t = e.touches[0];
+        startX = t.clientX; startY = t.clientY; dx = 0; dragging = true; decided = false; armed = false;
+        card.classList.add('dragging');
+        resetLook();
+      }, { passive: true });
+
+      card.addEventListener('touchmove', function (e) {
+        if (!dragging) return;
+        var t = e.touches[0];
+        var mx = t.clientX - startX, my = t.clientY - startY;
+        if (!decided) {
+          if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+          decided = true;
+          if (Math.abs(my) > Math.abs(mx)) { cancelDrag(); return; }
+        }
+        dx = mx;
+        if (mx < 0) {
+          setProgress(mx);
+          if (mx < -70 && !armed) {
+            armed = true;
+            try { if (navigator.vibrate) navigator.vibrate(6); } catch (err) {}
+          }
+        }
+      }, { passive: true });
+
+      card.addEventListener('touchend', function () {
+        if (!dragging) return;
+        dragging = false;
+        card.classList.remove('dragging');
+        var key = card.getAttribute('data-key');
+        if (dx < -70) flyOut(key);
+        else snapBack();
+      });
+
+      card.addEventListener('touchcancel', cancelDrag);
+    }
+
+    function renderStats(active) {
+      var pickupCount = 0, moneySum = 0;
+      active.forEach(function (it) {
+        if (it.tags.indexOf('pickup') > -1) pickupCount++;
+        if (it.amount) moneySum += it.amount;
+      });
+      statPickup.textContent = String(pickupCount);
+      statMoney.textContent = '¥' + (Math.round(moneySum * 100) / 100);
+    }
+
+    function render() {
+      var delSet = deletedSet();
+      var active = state.items.filter(function (it) { return !delSet[it.key]; });
+      renderStats(active);
+
+      if (state.loading) {
+        listEl.innerHTML = '<div class="sa-loading">正在读取短信…</div>';
+        return;
+      }
+      if (state.error) {
+        listEl.innerHTML = '<div class="sa-empty"><b>还差一步就能用</b><br>在右上角头像 → 连接器里开启短信/通知读取，再来点刷新试试。</div>';
+        return;
+      }
+
+      if (state.filter === 'deleted') {
+        if (!state.deleted.length) {
+          listEl.innerHTML = '<div class="sa-empty"><b>已删除里空空的</b><br>在「全部」里向左划掉已处理的消息，就会出现在这里，随时可以恢复。</div>';
+          return;
+        }
+        listEl.innerHTML = '<div class="sa-del-head"><span class="sa-del-title">已删除（' + state.deleted.length + '）</span><span class="sa-del-sub">点「恢复」放回列表</span></div>'
+          + state.deleted.slice().reverse().map(function (d) { return cardHtml(d.item, true); }).join('');
+        return;
+      }
+
+      var items = state.filter === 'all' ? active : active.filter(function (it) { return it.tags.indexOf(state.filter) > -1; });
+      if (!items.length) {
+        listEl.innerHTML = '<div class="sa-empty"><b>暂时没有相关内容</b><br>有新短信或通知时，点一下刷新就能整理出来。</div>';
+        return;
+      }
+      listEl.innerHTML = '<div class="sa-hint">往左轻划即可划掉 · 可在「已删除」里恢复</div>'
+        + items.map(function (it) { return cardHtml(it, false); }).join('');
+
+      listEl.querySelectorAll('.sa-card').forEach(bindSwipe);
+    }
+
+    var saveTimer = 0;
+    function scheduleSave() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(function () {
+        saveTimer = 0;
+        var snapshot = state.deleted.slice(0, 100);
+        try { cca.storage.set(DELETED_KEY, snapshot); } catch (e) {}
+      }, 320);
+    }
+
+    async function loadDeleted() {
+      try {
+        var saved = await cca.storage.get(DELETED_KEY);
+        state.deleted = Array.isArray(saved) ? saved.filter(function (d) { return d && d.key && d.item; }) : [];
+      } catch (e) { state.deleted = []; }
+    }
+
+    async function dismiss(key) {
+      var item = state.items.filter(function (x) { return x.key === key; })[0];
+      if (!item) { render(); return; }
+      if (!state.deleted.some(function (d) { return d.key === key; })) {
+        state.deleted.push({ key: key, item: item, at: Date.now() });
+        scheduleSave();
+      }
+      render();
+      cca.toast('已划掉，可在「已删除」里恢复');
+    }
+
+    function restore(key) {
+      state.deleted = state.deleted.filter(function (d) { return d.key !== key; });
+      scheduleSave();
+      render();
+      cca.toast('已恢复到列表');
+    }
+
+    function purge(key) {
+      state.deleted = state.deleted.filter(function (d) { return d.key !== key; });
+      scheduleSave();
+      render();
+      cca.toast('已彻底删除这条记录');
+    }
+
+    function buildManualItem(src, head, body, timeMs) {
+      var full = String((head ? head + ' ' : '') + body);
+      var d = detect(full);
+      if (d.tags.indexOf('pickup') < 0 && d.tags.indexOf('money') < 0) return null;
+      var it = {
+        id: 'manual-' + (timeMs || Date.now()),
+        src: String(src || '手动补录'),
+        head: String(head || ''),
+        body: String(body || ''),
+        time: timeMs || Date.now(),
+        tags: d.tags,
+        code: d.code,
+        amount: d.amount,
+        isSms: false
+      };
+      it.key = itemKey(it);
+      return it;
+    }
+
+    function manualItems() {
+      var out = [];
+      state.manual.forEach(function (m) {
+        if (!m || !m.body) return;
+        var it = buildManualItem(m.src, m.head, m.body, m.time);
+        if (it) out.push(it);
+      });
+      return out;
+    }
+
+    function mergeItems(list) {
+      var all = list.concat(manualItems());
+      var seen = {};
+      all = all.filter(function (it) { if (seen[it.key]) return false; seen[it.key] = 1; return true; });
+      all.sort(function (a, b) { return b.time - a.time; });
+      state.items = all;
+    }
+
+    async function loadManual() {
+      try {
+        var saved = await cca.storage.get(MANUAL_KEY);
+        state.manual = Array.isArray(saved) ? saved : [];
+      } catch (e) { state.manual = []; }
+    }
+
+    async function load() {
+      state.loading = true;
+      state.error = null;
+      render();
+      try {
+        var r = await Promise.all([loadDeleted(), loadManual(), cca.inbox.list()]);
+        mergeItems(normalize(r[2]));
+      } catch (e) {
+        await Promise.all([loadDeleted(), loadManual()]);
+        state.error = e && e.message ? e.message : 'read-failed';
+      }
+      state.loading = false;
+      render();
+    }
+
+    chipsEl.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-filter]');
+      if (!btn) return;
+      state.filter = btn.getAttribute('data-filter');
+      chipsEl.querySelectorAll('.sa-chip').forEach(function (c) { c.classList.toggle('on', c === btn); });
+      render();
+    });
+
+    listEl.addEventListener('click', async function (ev) {
+      var btn = ev.target.closest('button');
+      if (!btn) return;
+      if (btn.hasAttribute('data-copy')) {
+        copyText(btn.getAttribute('data-copy'));
+      } else if (btn.hasAttribute('data-copyfull')) {
+        var id = btn.getAttribute('data-copyfull');
+        var it = state.items.filter(function (x) { return x.key === id; })[0];
+        if (it) copyText(it.body || it.head);
+      } else if (btn.hasAttribute('data-remind')) {
+        var rid = btn.getAttribute('data-remind');
+        var item = state.items.filter(function (x) { return x.key === rid; })[0];
+        if (!item) return;
+        try {
+          await cca.notify({
+            title: '记得去取快递',
+            body: (item.code ? '取件码 ' + item.code + ' · ' : '') + (item.body || item.src).slice(0, 60),
+            delayMinutes: 30,
+            urgent: false
+          });
+          cca.toast('30 分钟后提醒你取件');
+        } catch (e) {
+          cca.toast('提醒没发出去，检查下通知权限');
+        }
+      } else if (btn.hasAttribute('data-restore')) {
+        restore(btn.getAttribute('data-restore'));
+      } else if (btn.hasAttribute('data-purge')) {
+        purge(btn.getAttribute('data-purge'));
+      }
+    });
+
+    document.getElementById('sa-refresh').addEventListener('click', function () {
+      load().then(function () { if (!state.error) cca.toast('已刷新'); });
+    });
+
+    var formEl = document.getElementById('sa-form');
+    document.getElementById('sa-add-toggle').addEventListener('click', function () {
+      formEl.classList.toggle('show');
+    });
+    document.getElementById('sa-form-cancel').addEventListener('click', function () {
+      formEl.classList.remove('show');
+    });
+    document.getElementById('sa-form-save').addEventListener('click', async function () {
+      var src = document.getElementById('sa-form-src').value.trim();
+      var body = document.getElementById('sa-form-body').value.trim();
+      if (!body) { cca.toast('先粘贴消息内容'); return; }
+      var it = buildManualItem(src || '手动补录', '', body, Date.now());
+      if (!it) { cca.toast('没认出取件码或消费信息'); return; }
+      if (state.items.some(function (x) { return x.key === it.key; })) { cca.toast('这条已经收录过了'); return; }
+      state.manual.push({ src: it.src, head: it.head, body: it.body, time: it.time });
+      try { await cca.storage.set(MANUAL_KEY, state.manual); } catch (e) {}
+      state.items.push(it);
+      state.items.sort(function (a, b) { return b.time - a.time; });
+      document.getElementById('sa-form-src').value = '';
+      document.getElementById('sa-form-body').value = '';
+      formEl.classList.remove('show');
+      render();
+      cca.toast('已补录' + (it.code ? '：取件码 ' + it.code : ''));
+    });
+
+    load();
+  })();
+</script>

@@ -1,0 +1,656 @@
+export type ThemeMode = 'dark' | 'light';
+
+export type OrbSkinId = 'azure' | 'deepy' | 'peach' | 'mint';
+
+export type CompanionMood =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'working'
+  | 'happy'
+  | 'error';
+
+export type TabId = 'home' | 'feed' | 'tasks' | 'approvals';
+
+export interface SideChatThread {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  sessionNonce?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type LinkSectionId = 'notify' | 'inbox' | 'share' | 'calendar';
+
+export interface ThinkingStep {
+  id: string;
+  kind: 'think' | 'tool' | 'link' | 'status';
+  label: string;
+  detail?: string;
+  status: 'running' | 'done' | 'interrupted';
+  startedAt: number;
+  endedAt?: number;
+}
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'image' | 'file';
+  dataUrl?: string;
+  previewUrl?: string;
+  workspacePath?: string;
+  extractedText?: string;
+}
+
+export type CcaAction =
+  | {
+      type: 'alarm';
+      hour: number;
+      minute: number;
+      message: string;
+      days?: number[];
+      skipUi?: boolean;
+    }
+  | {
+      type: 'timer';
+      seconds: number;
+      message: string;
+    }
+  | {
+      type: 'calendar_create';
+      title: string;
+      description?: string;
+      location?: string;
+      startIso: string;
+      endIso?: string;
+    }
+  | {
+      type: 'notify';
+      title: string;
+      body: string;
+      delayMinutes?: number;
+      urgent?: boolean;
+      deepLinkUrl?: string;
+      deepLinkLabel?: string;
+    }
+  | {
+      type: 'deeplink';
+      label: string;
+      url: string;
+      fallbackUrl?: string;
+    }
+  | {
+      type: 'remind_track';
+      title: string;
+      dueAt: string;
+      leadMinutes?: number[];
+      note?: string;
+      urgent?: boolean;
+      repeat?: ReminderRepeat;
+      category?: ProactiveCategory;
+    }
+  | {
+      type: 'open_vm';
+      url?: string;
+      title?: string;
+      detail?: string;
+    }
+  | {
+      type: 'amap_route';
+      destination: string;
+      origin?: string;
+      mode?: 'driving' | 'transit' | 'walking' | 'bicycling';
+      dlat?: number;
+      dlon?: number;
+      slat?: number;
+      slon?: number;
+      label?: string;
+      detail?: string;
+    }
+  | {
+      type: 'ride_hail';
+      provider?: 'didi' | 'amap';
+      destination: string;
+      origin?: string;
+      dlat?: number;
+      dlon?: number;
+      slat?: number;
+      slon?: number;
+      label?: string;
+      detail?: string;
+    }
+  | {
+      type: 'media_control';
+      action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'open_netease';
+      query?: string;
+      label?: string;
+      detail?: string;
+    };
+
+export interface NowPlayingInfo {
+  ok: boolean;
+  hasSession?: boolean;
+  playing?: boolean;
+  title?: string;
+  artist?: string;
+  album?: string;
+  packageName?: string;
+  appName?: string;
+  isNetease?: boolean;
+  durationMs?: number;
+  positionMs?: number;
+  needsNotificationListener?: boolean;
+  error?: string;
+}
+
+export interface ShipmentItem {
+  id: string;
+  trackingNo: string;
+  carrierCode: string;
+  carrierName: string;
+  label?: string;
+  status: 'shipped' | 'in_transit' | 'out_for_delivery' | 'arrived' | 'signed' | 'exception' | string;
+  statusLabel: string;
+  latestTrace?: string;
+  latestTime?: string;
+  pickupCode?: string;
+  station?: string;
+  deadline?: string;
+  smsEventId?: string;
+  traces?: Array<{ time: string; context: string }>;
+  source?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConnectorContextSection {
+  id: string;
+  title: string;
+  text: string;
+}
+
+export interface PhoneLocation {
+  ok: boolean;
+  lat?: number;
+  lng?: number;
+  wgsLat?: number;
+  wgsLng?: number;
+  accuracy?: number;
+  timestamp?: number;
+  provider?: string;
+  coordSystem?: 'gcj02' | 'wgs84';
+  error?: string;
+}
+
+export interface AmapRouteModeSummary {
+  mode: 'driving' | 'transit' | 'walking' | 'bicycling';
+  label: string;
+  distanceMeters?: number;
+  durationSeconds?: number;
+  taxiCostYuan?: number;
+  transitCostYuan?: number;
+  trafficLights?: number;
+  tollsYuan?: number;
+  summary: string;
+  steps?: string[];
+  deepLinkUrl: string;
+  fallbackUrl: string;
+}
+
+export interface AmapPoiItem {
+  name: string;
+  address: string;
+  distanceMeters?: number;
+  rating?: string;
+  cost?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
+  deepLinkUrl: string;
+  fallbackUrl: string;
+}
+
+export interface AmapAutoResult {
+  ok: boolean;
+  configured: boolean;
+  kind?: 'route' | 'poi' | 'weather' | 'fallback';
+  needsLocation?: boolean;
+  originName?: string;
+  originLat?: number;
+  originLng?: number;
+  destinationName?: string;
+  destinationAddress?: string;
+  destinationLat?: number;
+  destinationLng?: number;
+  city?: string;
+  routes?: AmapRouteModeSummary[];
+  pois?: AmapPoiItem[];
+  weatherSummary?: string;
+  summaryText?: string;
+  error?: string;
+}
+
+export type ProactiveCategory =
+  | 'schedule'
+  | 'weather'
+  | 'sleep'
+  | 'parcel'
+  | 'health'
+  | 'bill'
+  | 'travel'
+  | 'food'
+  | 'briefing'
+  | 'habit'
+  | 'general'
+  | 'other';
+
+export type ReminderRepeat = 'none' | 'daily' | 'weekdays' | 'weekends' | 'weekly' | 'monthly';
+
+export type ProactiveSceneId =
+  | 'morning_weather'
+  | 'rain_alert'
+  | 'parcel_followup'
+  | 'bedtime'
+  | 'hydration';
+
+export interface ProactiveConfig {
+  enabled: boolean;
+  quietHoursEnabled: boolean;
+  quietStart: string;
+  quietEnd: string;
+  morningWeatherEnabled: boolean;
+  morningWeatherTime: string;
+  weatherCity: string;
+  rainAlertEnabled: boolean;
+  bedtimeEnabled: boolean;
+  bedtimeTime: string;
+  parcelInstantEnabled: boolean;
+  parcelFollowupEnabled: boolean;
+  parcelFollowupTime: string;
+  hydrationEnabled: boolean;
+  hydrationIntervalMinutes: number;
+  hydrationStart: string;
+  hydrationEnd: string;
+  scheduleEnabled: boolean;
+  travelAndBillEnabled: boolean;
+}
+
+export interface ProactiveStatus {
+  pendingParcelsCount: number;
+  activeRemindersCount: number;
+  weatherSource: 'qweather' | 'amap' | 'open-meteo' | 'none' | string;
+  locationCity: string;
+  lastRainCheckAt: number;
+}
+
+export interface ProactiveReminder {
+  id: string;
+  title: string;
+  dueAt: number;
+  leadMinutes: number[];
+  source: 'chat' | 'calendar' | 'sms' | 'manual';
+  category?: ProactiveCategory;
+  repeat?: ReminderRepeat;
+  pickupCode?: string;
+  station?: string;
+  note?: string;
+  urgent?: boolean;
+  deepLinkUrl?: string;
+  deepLinkLabel?: string;
+  status: 'active' | 'done';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ResolvedLinkPreview {
+  url: string;
+  finalUrl: string;
+  siteName: string;
+  kind: 'video' | 'article' | 'repo' | 'social' | 'web';
+  title: string;
+  author?: string;
+  description?: string;
+  content?: string;
+  image?: string;
+  duration?: string;
+  stats?: string;
+  hasTranscript?: boolean;
+  ok: boolean;
+  error?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt: number;
+  streaming?: boolean;
+  error?: boolean;
+  statusHint?: string;
+  thinking?: string;
+  thinkingSteps?: ThinkingStep[];
+  thinkingStartedAt?: number;
+  thinkingDurationMs?: number;
+  thinkingDone?: boolean;
+  interrupted?: boolean;
+  interjected?: boolean;
+  proactive?: boolean;
+  proactiveCategory?: ProactiveCategory;
+  attachments?: ChatAttachment[];
+  links?: ResolvedLinkPreview[];
+  actions?: CcaAction[];
+  executedActionKeys?: string[];
+}
+
+export interface CapturedEvent {
+  id: string;
+  source: 'sms' | 'notification';
+  app: string;
+  packageName?: string;
+  title: string;
+  body: string;
+  timestamp: number;
+  matchedKeywords?: string[];
+}
+
+export interface SharedItem {
+  id: string;
+  subject?: string;
+  text: string;
+  timestamp: number;
+  source?: string;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  location?: string;
+  description?: string;
+  startMs: number;
+  endMs: number;
+  allDay?: boolean;
+}
+
+export interface NotificationActionLog {
+  id: string;
+  notificationId: number;
+  action: 'done' | 'snooze' | 'opened';
+  title: string;
+  timestamp: number;
+}
+
+export interface AppDeepLinkItem {
+  id: string;
+  name: string;
+  url: string;
+  fallbackUrl?: string;
+  note?: string;
+}
+
+export interface CCAModelOption {
+  ref: string;
+  id: string;
+  name: string;
+  provider: string;
+  providerName: string;
+  reasoning?: boolean;
+}
+
+export interface CcaSettings {
+  baseUrl: string;
+  hubUrl: string;
+  token: string;
+  model: string;
+  selectedModel: string;
+  sessionKey: string;
+  systemPrompt: string;
+  smsListenerEnabled: boolean;
+  notifListenerEnabled: boolean;
+  filterOtp: boolean;
+  autoSendCaptured: boolean;
+  backgroundAgent: boolean;
+  proactiveCalendarReminders: boolean;
+  proactiveChatReminders: boolean;
+  autoInstallPlugins: boolean;
+  keywords: string[];
+  autoSendShare: boolean;
+  theme: ThemeMode;
+  orbSkin: OrbSkinId;
+  companionFace: boolean;
+}
+
+export type CCAPermission =
+  | 'assistant'
+  | 'notify'
+  | 'deeplink'
+  | 'calendar.read'
+  | 'calendar.write'
+  | 'inbox.read'
+  | 'alarm'
+  | 'reminders'
+  | 'tasks'
+  | 'plugins.bridge';
+
+export interface RemotePlugin {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  placement: 'card' | 'page';
+  permissions: CCAPermission[];
+  subscriptions?: string[];
+  capabilities?: string[];
+  dataSchema?: string;
+  icon?: string;
+  author: string;
+  updatedAt: number;
+  html: string;
+}
+
+export interface EcosystemEvent {
+  id: string;
+  topic: string;
+  sourcePluginId?: string;
+  payload: unknown;
+  at: number;
+}
+
+export interface EcosystemPluginSummary {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  placement: 'card' | 'page';
+  icon?: string;
+  permissions: CCAPermission[];
+  subscriptions: string[];
+  capabilities: string[];
+  dataSchema?: string;
+  dataPath: string;
+  updatedAt: number;
+}
+
+export interface EcosystemSnapshot {
+  plugins: EcosystemPluginSummary[];
+  activeRemindersCount: number;
+  runningTasksCount: number;
+  updatedAt: number;
+}
+
+export interface HubStreamEvent {
+  event: string;
+  data: unknown;
+}
+
+export interface InstalledPlugin extends RemotePlugin {
+  status: 'active' | 'pending' | 'disabled';
+  approvedPermissions: CCAPermission[];
+  installedAt: number;
+}
+
+export interface HubFeedItem {
+  id: string;
+  title: string;
+  body: string;
+  deliverAt?: number | string;
+  receivedAt: number;
+  category?: ProactiveCategory;
+  deepLinkUrl?: string;
+  deepLinkLabel?: string;
+}
+
+export interface CcaTaskStep {
+  id: string;
+  label: string;
+  status: 'running' | 'done' | 'error';
+  detail?: string;
+  at: number;
+}
+
+export interface CcaTask {
+  id: string;
+  title: string;
+  goal: string;
+  status: 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled';
+  autoPush?: boolean;
+  steps: CcaTaskStep[];
+  result?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
+}
+
+export interface SentinelApproval {
+  id: string;
+  source: 'sentinel' | 'openclaw';
+  actionType: 'payment' | 'purchase' | 'message' | 'delete' | 'external_api' | 'exec' | string;
+  title: string;
+  summary: string;
+  target?: string;
+  details?: string;
+  risk: 'high' | 'medium';
+  taskId?: string;
+  status: 'pending' | 'approved' | 'denied' | 'expired';
+  scope?: 'once' | 'session';
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export interface VmTab {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface VmStatus {
+  running: boolean;
+  tabs: VmTab[];
+  activeTabId: string | null;
+  idleInSeconds?: number | null;
+  idleTimeoutMs?: number;
+}
+
+export interface VmFrame {
+  ok: boolean;
+  running: boolean;
+  tabId?: string;
+  title?: string;
+  url?: string;
+  imageBase64?: string;
+  capturedAt?: number;
+  error?: string;
+}
+
+export interface MemoryFiles {
+  user: string;
+  memory: string;
+  soul: string;
+  identity: string;
+}
+
+export interface BriefingConfig {
+  enabled: boolean;
+  morningTime: string;
+  eveningTime: string;
+  includeTasks: boolean;
+  includeEvents: boolean;
+  includeMemory: boolean;
+}
+
+export interface BriefingItem {
+  id: string;
+  kind: 'morning' | 'evening' | 'manual';
+  title: string;
+  summary: string;
+  generatedAt: number;
+}
+
+export interface CloudConnectorItem {
+  id: string;
+  name: string;
+  category: string;
+  access: 'off' | 'read' | 'approve' | 'auto';
+  account?: string;
+  note?: string;
+  config?: Record<string, string>;
+}
+
+export interface PermissionsStatus {
+  native: boolean;
+  notifications: boolean;
+  smsRead: boolean;
+  smsReceive: boolean;
+  notificationListener: boolean;
+  calendarRead: boolean;
+  calendarWrite: boolean;
+  exactAlarm: boolean;
+  location: boolean;
+}
+
+export interface CustomPluginItem {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'prompt' | 'deeplink';
+  payload: string;
+  enabled: boolean;
+}
+
+export interface CcaAppInfo {
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  lastUpdateTime: number;
+  canInstallPackages: boolean;
+}
+
+export interface RemoteAppUpdate {
+  available: boolean;
+  versionName?: string;
+  versionCode?: number;
+  size?: number;
+  builtAt?: number;
+  sha256?: string;
+  notes?: string;
+  downloadPath?: string;
+}
+
+export interface UpdateProgressEvent {
+  status: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent: number;
+  received: number;
+  total: number;
+}
+
+export interface BuiltinPluginMeta {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  order: number;
+}

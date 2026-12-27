@@ -1,0 +1,152 @@
+<style>
+  .wt-page { min-height: 100vh; width: 100%; padding: 14px 16px calc(92px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 12px; }
+  .wt-card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; box-shadow: var(--shadow-card); padding: 18px; }
+  .wt-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .wt-hero-meta { min-width: 0; }
+  .wt-sub { font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+  .wt-num { font-size: 38px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; margin-top: 4px; white-space: nowrap; }
+  .wt-num span { font-size: 16px; font-weight: 500; color: var(--text-muted); margin-left: 4px; }
+  .wt-goal { margin-top: 6px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .wt-ring-wrap { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
+  .wt-ring-label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .wt-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .wt-pill { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 10px 8px; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-card); font-variant-numeric: tabular-nums; }
+  .wt-pill:active { opacity: 0.7; }
+  .wt-list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+  .wt-list { display: flex; flex-direction: column; }
+  .wt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .wt-row:first-child { border-top: 0; }
+  .wt-row-val { font-weight: 600; font-size: 15px; }
+  .wt-row-time { font-size: 13px; color: var(--text-muted); }
+  .wt-del { border: 0; background: var(--surface-elevated); color: var(--text-muted); border-radius: 999px; padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+  .wt-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--text-muted); }
+  .wt-bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px calc(14px + var(--safe-bottom)); display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; background: linear-gradient(to top, var(--bg) 68%, transparent); }
+  .wt-btn { border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); border-radius: 999px; padding: 12px 16px; font-size: 15px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-card); }
+  .wt-btn-primary { border-color: transparent; background: var(--ink-primary); color: var(--surface); }
+  .wt-btn:active { transform: scale(0.97); }
+</style>
+<div class="wt-page">
+  <div class="wt-card wt-hero">
+    <div class="wt-hero-meta">
+      <div class="wt-sub">今日饮水</div>
+      <div class="wt-num" id="wt-ml">0<span>ml</span></div>
+      <div class="wt-goal" id="wt-goal">目标 2000 ml · 0 杯</div>
+    </div>
+    <div class="wt-ring-wrap">
+      <svg width="92" height="92" viewBox="0 0 92 92">
+        <circle cx="46" cy="46" r="38" fill="none" stroke="var(--surface-elevated)" stroke-width="9" />
+        <circle id="wt-arc" cx="46" cy="46" r="38" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round"
+          stroke-dasharray="238.76" stroke-dashoffset="238.76" transform="rotate(-90 46 46)" />
+      </svg>
+      <div class="wt-ring-label" id="wt-pct">0%</div>
+    </div>
+  </div>
+
+  <div class="wt-quick">
+    <button class="wt-pill" data-add="200" type="button">+200 ml</button>
+    <button class="wt-pill" data-add="350" type="button">+350 ml</button>
+    <button class="wt-pill" data-add="500" type="button">+500 ml</button>
+  </div>
+
+  <div class="wt-card">
+    <div class="wt-list-head">
+      <span>今日记录</span>
+      <span class="wt-sub" id="wt-count-badge">0 条</span>
+    </div>
+    <div class="wt-list" id="wt-list"></div>
+  </div>
+</div>
+
+<div class="wt-bar">
+  <button class="wt-btn" id="wt-reset" type="button">清零今日</button>
+  <button class="wt-btn wt-btn-primary" id="wt-add" type="button">+1 杯 (250ml)</button>
+</div>
+
+<script>
+  (function () {
+    var GOAL = 2000;
+    var CIRC = 238.76;
+    var mlEl = document.getElementById('wt-ml');
+    var goalEl = document.getElementById('wt-goal');
+    var arcEl = document.getElementById('wt-arc');
+    var pctEl = document.getElementById('wt-pct');
+    var listEl = document.getElementById('wt-list');
+    var badgeEl = document.getElementById('wt-count-badge');
+    var logs = [];
+
+    function dayKey() {
+      var d = new Date();
+      return 'logs_' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function fmtTime(ts) {
+      var d = new Date(ts);
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    function render() {
+      var total = logs.reduce(function (s, x) { return s + Number(x.ml || 0); }, 0);
+      var pct = Math.min(100, Math.round((total / GOAL) * 100));
+      mlEl.innerHTML = total + '<span>ml</span>';
+      goalEl.textContent = '目标 ' + GOAL + ' ml · ' + logs.length + ' 杯';
+      pctEl.textContent = pct + '%';
+      arcEl.setAttribute('stroke-dashoffset', String(CIRC * (1 - pct / 100)));
+      badgeEl.textContent = logs.length + ' 条';
+
+      if (logs.length === 0) {
+        listEl.innerHTML = '<div class="wt-empty">今天还没开始打卡，来杯温水吧</div>';
+        return;
+      }
+      listEl.innerHTML = logs.map(function (it, idx) {
+        return '<div class="wt-row"><div><div class="wt-row-val">+' + it.ml + ' ml</div><div class="wt-row-time">' + fmtTime(it.at) + '</div></div><button class="wt-del" data-del="' + idx + '" type="button">撤销</button></div>';
+      }).join('');
+    }
+
+    async function save() {
+      await cca.storage.set(dayKey(), logs);
+    }
+
+    async function addMl(ml) {
+      logs.unshift({ ml: ml, at: Date.now() });
+      render();
+      await save();
+      cca.toast('已记录 +' + ml + ' ml');
+    }
+
+    async function load() {
+      var saved = await cca.storage.get(dayKey());
+      if (Array.isArray(saved)) {
+        logs = saved;
+      } else {
+        var oldKey = 'cups_' + dayKey().slice(5);
+        var oldCups = Number(await cca.storage.get(oldKey) || 0);
+        logs = [];
+        for (var i = 0; i < oldCups; i++) logs.push({ ml: 250, at: Date.now() - i * 600000 });
+      }
+      render();
+    }
+
+    document.getElementById('wt-add').addEventListener('click', function () { addMl(250); });
+    document.getElementById('wt-reset').addEventListener('click', async function () {
+      logs = [];
+      render();
+      await save();
+      cca.toast('今日记录已清零');
+    });
+    document.querySelectorAll('[data-add]').forEach(function (btn) {
+      btn.addEventListener('click', function () { addMl(Number(btn.getAttribute('data-add'))); });
+    });
+    listEl.addEventListener('click', async function (ev) {
+      var target = ev.target;
+      if (target && target.getAttribute && target.getAttribute('data-del') !== null) {
+        var idx = Number(target.getAttribute('data-del'));
+        logs.splice(idx, 1);
+        render();
+        await save();
+        cca.toast('已撤销');
+      }
+    });
+
+    load();
+  })();
+</script>

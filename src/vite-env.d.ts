@@ -1,0 +1,11 @@
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_DEFAULT_BASE_URL?: string;
+  readonly VITE_DEFAULT_HUB_URL?: string;
+  readonly VITE_DEFAULT_TOKEN?: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}

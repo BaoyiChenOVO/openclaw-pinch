@@ -1,0 +1,11 @@
+{
+  "id": "sms-assistant",
+  "name": "短信助手",
+  "description": "只整理快递取件码和消费记录，支持左划删除/恢复和手动补录（含5G卡片消息）",
+  "version": "1.5.0",
+  "placement": "page",
+  "icon": "📩",
+  "permissions": ["inbox.read", "notify"],
+  "author": "OpenClaw",
+  "entry": "index.html"
+}

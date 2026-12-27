@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CCA</string>
+    <string name="title_activity_main">CCA</string>
+    <string name="package_name">app.cca.companion</string>
+    <string name="custom_url_scheme">app.cca.companion</string>
+</resources>
