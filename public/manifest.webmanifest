@@ -1,7 +1,7 @@
 {
   "name": "小钳子",
   "short_name": "小钳子",
-  "description": "OpenClaw Pinch — 面向中文生活场景的开源个人 AI 伴侣",
+  "description": "给 OpenClaw 做的安卓随身端（小钳子）",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090B",

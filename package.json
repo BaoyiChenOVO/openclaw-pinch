@@ -2,7 +2,7 @@
   "name": "openclaw-pinch",
   "private": false,
   "version": "1.0.0",
-  "description": "OpenClaw Pinch (小钳子) — Full-stack personal AI companion for OpenClaw (Android + Web + Local Hub) tailored for Chinese daily-life workflows",
+  "description": "Android companion and local hub for OpenClaw — on-device Chinese app automation, daily-life MCP sync, SMS pickup codes, and sandboxed mini-apps",
   "type": "module",
   "license": "MIT",
   "keywords": [
